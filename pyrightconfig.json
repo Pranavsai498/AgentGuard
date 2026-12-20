@@ -1,0 +1,12 @@
+{
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.12",
+  "extraPaths": ["backend"],
+  "exclude": [
+    ".venv",
+    "frontend",
+    "node_modules",
+    "**/__pycache__"
+  ]
+}

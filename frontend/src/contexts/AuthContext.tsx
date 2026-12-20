@@ -1,0 +1,207 @@
+import type { Session } from "@supabase/supabase-js";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ApiClientError,
+  bootstrapCustomerWorkspace,
+  createOrganization,
+  fetchMe,
+  recordLoginEvent,
+} from "../api/client";
+import { isSupabaseConfigured, supabase } from "../lib/supabase";
+import type { MeResponse, MembershipSummary } from "../types/api";
+
+interface AuthContextValue {
+  configured: boolean;
+  loading: boolean;
+  session: Session | null;
+  accessToken: string | null;
+  profile: MeResponse | null;
+  profileError: string | null;
+  selectedOrg: MembershipSummary | null;
+  setSelectedOrgId: (orgId: string) => void;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string) => Promise<{ needsEmailConfirm: boolean }>;
+  signOut: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  createOrg: (name: string, slug: string) => Promise<void>;
+  bootstrapCustomer: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [loading, setLoading] = useState(isSupabaseConfigured);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<MeResponse | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
+  const recordedTokenRef = useRef<string | null>(null);
+
+  const loadProfile = useCallback(async (token: string) => {
+    try {
+      const me = await fetchMe(token);
+      setProfile(me);
+      setProfileError(null);
+      setSelectedOrgId((prev) => {
+        if (prev && me.memberships.some((m) => m.org_id === prev)) {
+          return prev;
+        }
+        return me.memberships[0]?.org_id ?? null;
+      });
+    } catch (err: unknown) {
+      setProfile(null);
+      setProfileError(
+        err instanceof ApiClientError
+          ? err.message
+          : "Unable to load authenticated profile from backend.",
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session);
+        setLoading(false);
+        if (data.session?.access_token) {
+          void loadProfile(data.session.access_token);
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setLoading(false);
+      });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      if (!nextSession?.access_token) {
+        setProfile(null);
+        setProfileError(null);
+        setSelectedOrgId(null);
+        recordedTokenRef.current = null;
+        return;
+      }
+      if (event === "SIGNED_IN" && recordedTokenRef.current !== nextSession.access_token) {
+        recordedTokenRef.current = nextSession.access_token;
+        void recordLoginEvent(nextSession.access_token).catch(() => {
+          // Non-fatal in UI; backend logs any auth/DB issue cleanly.
+        });
+      }
+      void loadProfile(nextSession.access_token);
+    });
+
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [loadProfile]);
+
+  const signIn = useCallback(async (email: string, password: string) => {
+    if (!supabase) {
+      throw new Error("Supabase Auth is not configured in frontend/.env.");
+    }
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(error.message);
+  }, []);
+
+  const signUp = useCallback(async (email: string, password: string) => {
+    if (!supabase) {
+      throw new Error("Supabase Auth is not configured in frontend/.env.");
+    }
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    if (error) throw new Error(error.message);
+    return { needsEmailConfirm: data.session === null };
+  }, []);
+
+  const signOut = useCallback(async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSession(null);
+    setProfile(null);
+    setSelectedOrgId(null);
+    recordedTokenRef.current = null;
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    if (session?.access_token) {
+      await loadProfile(session.access_token);
+    }
+  }, [loadProfile, session]);
+
+  const createOrg = useCallback(
+    async (name: string, slug: string) => {
+      if (!session?.access_token) {
+        throw new Error("Please sign in first.");
+      }
+      const org = await createOrganization(session.access_token, name, slug);
+      await loadProfile(session.access_token);
+      setSelectedOrgId(org.id);
+    },
+    [loadProfile, session],
+  );
+
+  const bootstrapCustomer = useCallback(async () => {
+    if (!session?.access_token) {
+      throw new Error("Please sign in first.");
+    }
+    const me = await bootstrapCustomerWorkspace(session.access_token);
+    setProfile(me);
+    if (me.memberships.length > 0) {
+      setSelectedOrgId(me.memberships[0].org_id);
+    }
+  }, [session]);
+
+  const selectedOrg =
+    profile?.memberships.find((m) => m.org_id === selectedOrgId) ??
+    profile?.memberships[0] ??
+    null;
+
+  return (
+    <AuthContext.Provider
+      value={{
+        configured: isSupabaseConfigured,
+        loading,
+        session,
+        accessToken: session?.access_token ?? null,
+        profile,
+        profileError,
+        selectedOrg,
+        setSelectedOrgId,
+        signIn,
+        signUp,
+        signOut,
+        refreshProfile,
+        createOrg,
+        bootstrapCustomer,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside AuthProvider.");
+  }
+  return ctx;
+}

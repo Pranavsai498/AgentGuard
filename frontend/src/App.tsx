@@ -1,0 +1,110 @@
+import { Suspense, lazy, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthModal } from "./components/AuthModal";
+import { SidebarLayout } from "./components/SidebarLayout";
+import { LoadingState } from "./components/StatePanel";
+import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { useHealth } from "./hooks/useHealth";
+
+const AskAgentGuardPage = lazy(() =>
+  import("./pages/AskAgentGuardPage").then((m) => ({ default: m.AskAgentGuardPage })),
+);
+const AuditLogsPage = lazy(() =>
+  import("./pages/AuditLogsPage").then((m) => ({ default: m.AuditLogsPage })),
+);
+const CustomerRunDetailPage = lazy(() =>
+  import("./pages/CustomerRunDetailPage").then((m) => ({ default: m.CustomerRunDetailPage })),
+);
+const IncidentReportsPage = lazy(() =>
+  import("./pages/IncidentReportsPage").then((m) => ({ default: m.IncidentReportsPage })),
+);
+const MyRunsPage = lazy(() =>
+  import("./pages/MyRunsPage").then((m) => ({ default: m.MyRunsPage })),
+);
+const MyWorkspacePage = lazy(() =>
+  import("./pages/MyWorkspacePage").then((m) => ({ default: m.MyWorkspacePage })),
+);
+const OverviewPage = lazy(() =>
+  import("./pages/OverviewPage").then((m) => ({ default: m.OverviewPage })),
+);
+const ProvenanceDagPage = lazy(() =>
+  import("./pages/ProvenanceDagPage").then((m) => ({ default: m.ProvenanceDagPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const UsagePage = lazy(() =>
+  import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })),
+);
+
+function AppShell() {
+  const health = useHealth();
+  const auth = useAuth();
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const isCustomer = auth.selectedOrg?.role === "customer";
+  const openAuth = () => setAuthModalOpen(true);
+
+  return (
+    <>
+      <SidebarLayout health={health} onOpenAuth={openAuth}>
+        <Suspense fallback={<LoadingState label="Loading page..." />}>
+          <Routes>
+            <Route path="/workspace" element={<MyWorkspacePage onOpenAuth={openAuth} />} />
+            <Route path="/my-runs" element={<MyRunsPage />} />
+            <Route path="/my-runs/:executionId" element={<CustomerRunDetailPage />} />
+            <Route path="/incidents" element={<IncidentReportsPage />} />
+            <Route path="/ask" element={<AskAgentGuardPage />} />
+            <Route path="/usage" element={<UsagePage />} />
+
+            <Route
+              path="/"
+              element={
+                isCustomer ? <Navigate to="/workspace" replace /> : <OverviewPage health={health} />
+              }
+            />
+            <Route
+              path="/provenance-dag"
+              element={
+                isCustomer ? (
+                  <Navigate to="/workspace" replace />
+                ) : (
+                  <ProvenanceDagPage onOpenAuth={openAuth} />
+                )
+              }
+            />
+            <Route
+              path="/audit-logs"
+              element={
+                isCustomer ? (
+                  <Navigate to="/workspace" replace />
+                ) : (
+                  <AuditLogsPage onOpenAuth={openAuth} />
+                )
+              }
+            />
+            <Route
+              path="/settings"
+              element={
+                isCustomer ? <Navigate to="/workspace" replace /> : <SettingsPage health={health} />
+              }
+            />
+            <Route path="*" element={<Navigate to={isCustomer ? "/workspace" : "/"} replace />} />
+          </Routes>
+        </Suspense>
+      </SidebarLayout>
+      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+    </>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <AppShell />
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
+
+export default App;

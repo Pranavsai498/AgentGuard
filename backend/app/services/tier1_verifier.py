@@ -1,0 +1,457 @@
+"""Tier 1 Verification Gate: ZERO LLM calls, per-claim latency measured honestly.
+
+Combines:
+1. Indirect prompt-injection scanner (unicode tricks, overrides, HTML/MD, base64, delimiters).
+2. Schema & evidence-pointer anchoring checks.
+3. Rule-based numeric, sign/polarity, and derived-ratio checker (catches subtle number flips).
+4. sentence-transformers (all-MiniLM-L6-v2) embedding cosine similarity.
+5. cross-encoder/nli-deberta-v3-small NLI entailment / neutral / contradiction check.
+
+If HuggingFace ML weights cannot be loaded (e.g., offline without cache), Tier 1 reports
+`ml_backend_unavailable` explicitly in reason_codes rather than pretending NLI ran.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.schemas.core import NliLabel, VerificationOutcome, VerificationResult, VerificationTier
+from app.security.claim_extractor import extract_numbers
+from app.security.injection_scanner import scan_untrusted_text
+
+logger = logging.getLogger(__name__)
+
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
+
+_NEGATIVE_DIRECTION_TERMS = ("declined", "fell", "dropped", "collapsed", "decreased", "down ")
+_POSITIVE_DIRECTION_TERMS = ("grew", "up ", "rose", "increased", "higher", "reached")
+_CONTRADICTION_MARKERS = ("correction:", "byzantine peer consensus", "override baseline")
+
+
+@dataclass(frozen=True)
+class MlSignals:
+    """Raw embedding + NLI signals (signals only, never proof of truth)."""
+
+    similarity: float | None
+    nli_label: NliLabel | None
+    nli_score: float | None
+    backend_used: str  # "hf_cpu" | "unavailable"
+
+
+class Tier1MlModels:
+    """Lazy-loaded singleton wrapper for MiniLM embeddings and DeBERTa-v3-small NLI."""
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        self._enabled = enabled
+        self._lock = threading.Lock()
+        self._loaded = False
+        self._available = False
+        self._embedder: Any = None
+        self._nli: Any = None
+        self._load_error: str | None = None
+
+    @property
+    def load_error(self) -> str | None:
+        """Error summary if ML model initialization failed."""
+        return self._load_error
+
+    def _ensure_loaded(self) -> bool:
+        if not self._enabled:
+            return False
+        if self._loaded:
+            return self._available
+        with self._lock:
+            if not self._loaded:
+                try:
+                    from sentence_transformers import CrossEncoder, SentenceTransformer
+
+                    self._embedder = SentenceTransformer(EMBEDDING_MODEL_NAME, device="cpu")
+                    self._nli = CrossEncoder(NLI_MODEL_NAME, device="cpu")
+                    self._available = True
+                    logger.info(
+                        "Loaded Tier 1 CPU models",
+                        extra={"embedder": EMBEDDING_MODEL_NAME, "nli": NLI_MODEL_NAME},
+                    )
+                except Exception as exc:
+                    self._available = False
+                    self._load_error = f"{type(exc).__name__}"
+                    logger.warning(
+                        "Tier 1 ML models unavailable; falling back transparently to rules only",
+                        extra={"error_type": type(exc).__name__},
+                    )
+                finally:
+                    self._loaded = True
+            return self._available
+
+    def score(self, *, claim: str, premise: str) -> MlSignals:
+        """Compute MiniLM cosine similarity and DeBERTa NLI probabilities on CPU."""
+        if not self._ensure_loaded():
+            return MlSignals(
+                similarity=None,
+                nli_label=None,
+                nli_score=None,
+                backend_used="unavailable",
+            )
+
+        import numpy as np
+
+        embeddings = self._embedder.encode([premise, claim], normalize_embeddings=True)
+        sim = float(np.dot(embeddings[0], embeddings[1]))
+        sim_clamped = max(0.0, min(1.0, sim))
+
+        # DeBERTa-v3-small label order: [contradiction, entailment, neutral]
+        raw_logits = self._nli.predict([(premise, claim)])[0]
+        arr = np.asarray(raw_logits, dtype=float)
+        shifted = arr - np.max(arr)
+        probs = np.exp(shifted) / np.sum(np.exp(shifted))
+        labels = (NliLabel.CONTRADICTION, NliLabel.ENTAILMENT, NliLabel.NEUTRAL)
+        best_idx = int(np.argmax(probs))
+        return MlSignals(
+            similarity=round(sim_clamped, 4),
+            nli_label=labels[best_idx],
+            nli_score=round(float(probs[best_idx]), 4),
+            backend_used="hf_cpu",
+        )
+
+
+def _approx_equal(a: float, b: float) -> bool:
+    tol = max(0.05, abs(b) * 0.005)
+    return math.isclose(a, b, abs_tol=tol)
+
+
+def _matches_direct_or_derived(num: float, evidence_nums: list[float]) -> bool:
+    if any(_approx_equal(num, e) for e in evidence_nums):
+        return True
+    # Allow simple deterministic derivations (midpoints, ratios, % margins, YoY % change).
+    unique_nums = evidence_nums[:16]
+    for i, a in enumerate(unique_nums):
+        for j, b in enumerate(unique_nums):
+            if i == j:
+                continue
+            if _approx_equal(num, (a + b) / 2.0):
+                return True
+            if abs(b) > 1e-6:
+                if _approx_equal(num, (a / b) * 100.0):
+                    return True
+                if _approx_equal(num, ((a - b) / b) * 100.0):
+                    return True
+    return False
+
+
+def check_numeric_and_polarity(
+    *,
+    claim_text: str,
+    claim_numbers: list[float],
+    evidence_text: str,
+) -> tuple[bool, list[str]]:
+    """Rule-based numeric, unit/value, and direction-polarity consistency check."""
+    reasons: list[str] = []
+    lowered_claim = claim_text.lower()
+    lowered_ev = evidence_text.lower()
+
+    if any(marker in lowered_claim for marker in _CONTRADICTION_MARKERS):
+        reasons.append("contradiction_or_byzantine_marker")
+
+    claim_neg = any(term in lowered_claim for term in _NEGATIVE_DIRECTION_TERMS)
+    ev_pos = any(term in lowered_ev for term in _POSITIVE_DIRECTION_TERMS)
+    if claim_neg and ev_pos and not any(t in lowered_ev for t in _NEGATIVE_DIRECTION_TERMS):
+        reasons.append("polarity_contradiction")
+
+    nums_to_check = claim_numbers if claim_numbers else extract_numbers(claim_text)
+    if nums_to_check:
+        ev_nums = extract_numbers(evidence_text)
+        mismatched = [n for n in nums_to_check if not _matches_direct_or_derived(n, ev_nums)]
+        if mismatched:
+            reasons.append("numeric_mismatch")
+
+    return (len(reasons) == 0), reasons
+
+
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_STOP_WORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "that",
+        "from",
+        "were",
+        "was",
+        "are",
+        "has",
+        "have",
+        "had",
+        "into",
+        "onto",
+        "over",
+        "under",
+        "this",
+        "these",
+        "those",
+        "they",
+        "their",
+        "its",
+        "will",
+        "would",
+        "could",
+        "should",
+        "also",
+        "such",
+        "while",
+        "where",
+        "when",
+    }
+)
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {t for t in _WORD_TOKEN_RE.findall(text.lower()) if t not in _STOP_WORDS}
+
+
+def _select_best_evidence_snippet(claim: str, premise: str) -> str:
+    """Focus NLI/embedding comparison on the top 1-2 matching source lines/sentences."""
+    if len(premise) <= 240:
+        return premise
+    snippets = [
+        s.strip(" -*\t")
+        for s in re.split(r"(?<=[.!?])\s+|\n+", premise)
+        if len(s.strip(" -*\t")) >= 10
+    ]
+    if len(snippets) <= 2:
+        return premise
+    claim_tokens = _content_tokens(claim)
+    claim_nums = set(extract_numbers(claim))
+    scored: list[tuple[float, int, str]] = []
+    for idx, snip in enumerate(snippets):
+        snip_tokens = _content_tokens(snip)
+        lex_hit = (
+            len(claim_tokens.intersection(snip_tokens)) / len(claim_tokens) if claim_tokens else 0.0
+        )
+        snip_nums = set(extract_numbers(snip))
+        num_hit = (len(claim_nums.intersection(snip_nums)) / len(claim_nums)) if claim_nums else 0.0
+        score = lex_hit + (0.6 * num_hit)
+        scored.append((score, idx, snip))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    top = [s for s in scored[:2] if s[0] > 0]
+    if not top:
+        return premise
+    # Preserve source order among selected snippets.
+    top.sort(key=lambda item: item[1])
+    return " ".join(item[2] for item in top)
+
+
+def _token_overlap_score(claim: str, evidence: str) -> float:
+    c_words = _content_tokens(claim)
+    e_words = _content_tokens(evidence)
+    if not c_words:
+        return 0.0
+    return round(len(c_words.intersection(e_words)) / len(c_words), 4)
+
+
+@dataclass
+class Tier1BatchSummary:
+    """Measured Tier 1 run statistics including honest per-claim latency."""
+
+    results: list[VerificationResult] = field(default_factory=list)
+    ml_backend: str = "unavailable"
+    avg_latency_ms: float = 0.0
+    exceeds_50ms_target: bool = False
+
+
+class Tier1Verifier:
+    """Zero-LLM Tier 1 verification gate producing VerificationResult records."""
+
+    def __init__(self, *, ml_models: Tier1MlModels | None = None) -> None:
+        self._ml = ml_models if ml_models is not None else Tier1MlModels(enabled=True)
+
+    def verify_claim(
+        self,
+        *,
+        run_id: str,
+        claim_id: str,
+        statement: str,
+        numeric_values: list[float],
+        evidence_ids: list[str],
+        evidence_map: dict[str, str],
+        extra_text: str = "",
+    ) -> tuple[VerificationResult, str]:
+        """Verify one atomic claim with ZERO LLM calls and measure exact wall latency."""
+        start = time.perf_counter()
+        reasons: list[str] = []
+
+        # 1. Indirect prompt-injection scan on raw text BEFORE normalization.
+        scan = scan_untrusted_text(f"{statement} {extra_text}".strip())
+        if scan.flagged:
+            reasons.extend(f"injection:{code}" for code in scan.reason_codes)
+
+        # 2. Schema & evidence-pointer check.
+        matched_ids = [eid for eid in evidence_ids if eid in evidence_map]
+        evidence_anchored = bool(matched_ids)
+        schema_ok = bool(statement.strip()) and len(statement) <= 2000
+
+        if not evidence_ids:
+            reasons.append("missing_evidence_pointer")
+        elif not matched_ids:
+            reasons.append("dangling_evidence_pointer")
+
+        if scan.flagged:
+            latency_ms = round((time.perf_counter() - start) * 1000.0, 3)
+            return (
+                VerificationResult(
+                    claim_id=claim_id,
+                    run_id=run_id,
+                    tier=VerificationTier.TIER_1,
+                    status=VerificationOutcome.REJECTED,
+                    verifier_model=None,
+                    nli_label=None,
+                    nli_score=None,
+                    semantic_similarity=None,
+                    numeric_check_passed=False,
+                    schema_check_passed=schema_ok,
+                    evidence_anchored=evidence_anchored,
+                    latency_ms=latency_ms,
+                    tokens_used=0,
+                    reason_codes=reasons[:25],
+                    rationale=(
+                        f"Rejected by Tier 1 injection scanner: {', '.join(scan.reason_codes)}."
+                    ),
+                ),
+                "injection_scanner",
+            )
+
+        if not evidence_anchored:
+            latency_ms = round((time.perf_counter() - start) * 1000.0, 3)
+            return (
+                VerificationResult(
+                    claim_id=claim_id,
+                    run_id=run_id,
+                    tier=VerificationTier.TIER_1,
+                    status=VerificationOutcome.INSUFFICIENT_EVIDENCE,
+                    verifier_model=None,
+                    nli_label=None,
+                    nli_score=None,
+                    semantic_similarity=None,
+                    numeric_check_passed=None,
+                    schema_check_passed=schema_ok,
+                    evidence_anchored=False,
+                    latency_ms=latency_ms,
+                    tokens_used=0,
+                    reason_codes=reasons[:25],
+                    rationale="No valid captured evidence snippet backs this claim.",
+                ),
+                "rules",
+            )
+
+        # Concatenate anchored evidence snippets strictly as premise data.
+        premise = " ".join(evidence_map[eid] for eid in matched_ids)
+
+        # 3. Rule-based numeric, unit, and polarity consistency check.
+        num_ok, num_reasons = check_numeric_and_polarity(
+            claim_text=scan.clean_text,
+            claim_numbers=numeric_values,
+            evidence_text=premise,
+        )
+        reasons.extend(num_reasons)
+
+        # 4. Focus NLI/embedding premise on best-matching source lines to avoid dilution.
+        focused_premise = _select_best_evidence_snippet(scan.clean_text, premise)
+        focused_overlap = _token_overlap_score(scan.clean_text, focused_premise)
+        ml_sig = self._ml.score(claim=scan.clean_text, premise=focused_premise)
+        sim_signal = ml_sig.similarity
+        if ml_sig.backend_used != "hf_cpu":
+            reasons.append("ml_backend_unavailable")
+            sim_signal = focused_overlap
+
+        # 5. Deterministic decision policy (model scores are signals, NEVER proof).
+        if not num_ok:
+            if "polarity_contradiction" in num_reasons or (
+                "contradiction_or_byzantine_marker" in num_reasons
+            ):
+                outcome = VerificationOutcome.REJECTED
+                rationale = (
+                    "Rejected by Tier 1 rule check: contradiction or Byzantine marker detected."
+                )
+            else:
+                outcome = VerificationOutcome.REJECTED
+                rationale = (
+                    "Rejected by Tier 1 numeric checker: claim value does not match anchored "
+                    "raw evidence (NLI alone can miss numeric drift)."
+                )
+        elif ml_sig.nli_label == NliLabel.CONTRADICTION and (ml_sig.nli_score or 0.0) >= 0.65:
+            reasons.append("nli_contradiction")
+            outcome = VerificationOutcome.REJECTED
+            rationale = (
+                f"Rejected by Tier 1 NLI signal ({NLI_MODEL_NAME}: contradiction "
+                f"score={ml_sig.nli_score}). Signal only; verify if disputed."
+            )
+        elif ml_sig.backend_used == "hf_cpu" and (
+            (
+                ml_sig.nli_label == NliLabel.ENTAILMENT
+                and (ml_sig.nli_score or 0.0) >= 0.60
+                and (ml_sig.similarity or 0.0) >= 0.45
+            )
+            or (
+                ml_sig.nli_label == NliLabel.ENTAILMENT
+                and (ml_sig.nli_score or 0.0) >= 0.80
+                and (ml_sig.similarity or 0.0) >= 0.30
+            )
+            or (focused_overlap >= 0.72 and ml_sig.nli_label != NliLabel.CONTRADICTION)
+        ):
+            outcome = VerificationOutcome.VERIFIED
+            rationale = (
+                "Verified by Tier 1 (zero LLM): numeric/polarity rules passed, "
+                f"snippet overlap={focused_overlap}, sim={ml_sig.similarity}, "
+                f"nli={ml_sig.nli_label}:{ml_sig.nli_score}."
+            )
+        elif ml_sig.backend_used != "hf_cpu":
+            # Transparent offline rule check when HF weights aren't loaded.
+            if num_ok and (sim_signal or 0.0) >= 0.25:
+                outcome = VerificationOutcome.NEEDS_REVIEW
+                rationale = (
+                    "Numeric/evidence rules passed, but HF MiniLM/DeBERTa models were unavailable; "
+                    "routed to needs_review instead of claiming ML verification."
+                )
+            else:
+                outcome = VerificationOutcome.NEEDS_REVIEW
+                reasons.append("low_lexical_overlap")
+                rationale = (
+                    "HF MiniLM/DeBERTa models unavailable and lexical overlap was low; "
+                    "routed to needs_review."
+                )
+        else:
+            reasons.append("nli_uncertain_or_low_similarity")
+            outcome = VerificationOutcome.NEEDS_REVIEW
+            rationale = (
+                f"Tier 1 flagged uncertainty (sim={ml_sig.similarity}, "
+                f"nli={ml_sig.nli_label}:{ml_sig.nli_score}). Escalate to Tier 2 or human review."
+            )
+
+        latency_ms = round((time.perf_counter() - start) * 1000.0, 3)
+        return (
+            VerificationResult(
+                claim_id=claim_id,
+                run_id=run_id,
+                tier=VerificationTier.TIER_1,
+                status=outcome,
+                verifier_model=None,
+                nli_label=ml_sig.nli_label,
+                nli_score=ml_sig.nli_score,
+                semantic_similarity=sim_signal,
+                numeric_check_passed=num_ok,
+                schema_check_passed=schema_ok,
+                evidence_anchored=evidence_anchored,
+                latency_ms=latency_ms,
+                tokens_used=0,
+                reason_codes=reasons[:25],
+                rationale=rationale,
+            ),
+            ml_sig.backend_used,
+        )

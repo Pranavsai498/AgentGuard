@@ -1,0 +1,50 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ["--maxkb=500"]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.11.4
+    hooks:
+      - id: ruff
+        args: ["--config", "backend/pyproject.toml", "--fix"]
+        files: ^(backend|tests)/.*\.py$
+      - id: ruff-format
+        args: ["--config", "backend/pyproject.toml"]
+        files: ^(backend|tests)/.*\.py$
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.15.0
+    hooks:
+      - id: mypy
+        args: ["--config-file", "backend/pyproject.toml", "backend/app"]
+        pass_filenames: false
+        additional_dependencies:
+          - pydantic==2.14.4
+          - pydantic-settings==2.16.4
+          - fastapi==0.168.3
+          - slowapi==0.1.10
+          - sqlalchemy==2.1.10
+          - alembic==1.20.1
+          - pyjwt[crypto]==2.15.1
+
+  - repo: https://github.com/PyCQA/bandit
+    rev: 1.8.3
+    hooks:
+      - id: bandit
+        args: ["-c", "backend/pyproject.toml", "-r", "backend/app"]
+        pass_filenames: false
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.2
+    hooks:
+      - id: gitleaks

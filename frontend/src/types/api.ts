@@ -1,0 +1,451 @@
+export type RuntimeMode = "MOCK" | "LIVE";
+
+export interface HealthResponse {
+  status: "ok";
+  service: string;
+  version: string;
+  environment: string;
+  mode: RuntimeMode;
+  local_only_mode: boolean;
+  kill_switch_active: boolean;
+  llm_key_configured: boolean;
+  database_configured: boolean;
+  auth_configured: boolean;
+  timestamp: string;
+}
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  request_id: string | null;
+  details: Array<{
+    loc: string[];
+    msg: string;
+    type: string;
+  }>;
+}
+
+export interface ApiErrorResponse {
+  error: ApiErrorBody;
+}
+
+export interface MembershipSummary {
+  org_id: string;
+  org_name: string;
+  org_slug: string;
+  role: "admin" | "analyst" | "viewer" | string;
+}
+
+export interface MeResponse {
+  user_id: string;
+  email: string;
+  display_name: string | null;
+  memberships: MembershipSummary[];
+}
+
+export interface OrganizationResponse {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  role: string;
+  created_at: string;
+}
+
+export interface AuditLogResponse {
+  id: string;
+  org_id: string;
+  sequence_number: number;
+  actor_id: string;
+  actor_role: string;
+  event_type: string;
+  resource_type: string;
+  resource_id: string;
+  payload: Record<string, unknown>;
+  prev_hash: string;
+  record_hash: string;
+  created_at: string;
+}
+
+export interface AuditIntegrityResponse {
+  org_id: string;
+  valid: boolean;
+  records_checked: number;
+  broken_sequence_number: number | null;
+  reason: string | null;
+}
+
+export interface ExecutionSummaryResponse {
+  id: string;
+  org_id: string;
+  workflow_id: string;
+  status: string;
+  mode: RuntimeMode | string;
+  defense_mode: string;
+  topology: string;
+  seed: number;
+  tokens_used: number;
+  token_budget: number;
+  time_limit_seconds: number;
+  started_at: string | null;
+  completed_at: string | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface DagNodeResponse {
+  id: string;
+  origin_agent: string;
+  statement: string;
+  claim_type: string;
+  verification_status: string;
+  numeric_values: unknown[];
+  entities: unknown[];
+  evidence_ids: string[];
+  evidence_snippets: Record<string, string>;
+  downstream_claim_ids: string[];
+  affected_agents: string[];
+  rerun_order: string[];
+  node_trust_score: number | null;
+  node_quarantined: boolean;
+  extracted_at: string;
+}
+
+export interface DagEdgeResponse {
+  id: string;
+  source: string;
+  target: string;
+  dependency_type: string;
+}
+
+export interface ProvenanceDagResponse {
+  execution_id: string;
+  cycle_free: boolean;
+  node_count: number;
+  edge_count: number;
+  nodes: DagNodeResponse[];
+  edges: DagEdgeResponse[];
+  avg_tier1_latency_ms: number;
+  exceeds_50ms_target: boolean;
+}
+
+export interface AnalyzeProvenanceResponse {
+  execution_id: string;
+  claims_created: number;
+  edges_created: number;
+  cycle_detected: boolean;
+  tier1_avg_latency_ms: number;
+  exceeds_50ms_target: boolean;
+  ml_backend: string;
+  counts_by_status: Record<string, number>;
+  agent_trust_scores: Record<string, Record<string, unknown>>;
+}
+
+export interface SplitScreenFrame {
+  step_index: number;
+  title: string;
+  description: string;
+  left_nodes: Record<string, string>;
+  right_nodes: Record<string, string>;
+}
+
+export interface SplitScreenDemoResponse {
+  mode: string;
+  topology: string;
+  source_text: string;
+  agent_draft: string;
+  healed_output: string;
+  left_broke: boolean;
+  left_affected_agents: string[];
+  left_latency_ms: number;
+  right_detected: boolean;
+  right_healed: boolean;
+  right_preserved_agents: string[];
+  right_rerun_agents: string[];
+  right_latency_ms: number;
+  frames: SplitScreenFrame[];
+}
+
+export interface OrgOverviewResponse {
+  totals: {
+    workflows: number;
+    executions: number;
+    claims: number;
+    recoveries: number;
+    flagged_verifications: number;
+  };
+  agents: Array<{
+    name: string;
+    trust_score: number;
+    quarantined: boolean;
+    quarantine_reason: string | null;
+  }>;
+  recent_events: Array<{
+    sequence_number: number;
+    event_type: string;
+    actor_role: string;
+    resource_type: string;
+    created_at: string;
+  }>;
+}
+
+export interface SafeSettingsResponse {
+  app_name: string;
+  app_version: string;
+  environment: string;
+  mode: string;
+  local_only_mode: boolean;
+  kill_switch_active: boolean;
+  llm_default_provider: string;
+  llm_default_model: string;
+  llm_verifier_provider: string;
+  llm_verifier_model: string;
+  allow_same_provider_verifier?: boolean;
+  llm_key_configured: boolean;
+  database_configured: boolean;
+  auth_configured: boolean;
+  default_max_hops: number;
+  default_max_retries: number;
+  default_max_token_budget: number;
+  default_max_time_seconds: number;
+  rate_limit_default: string;
+  secrets_exposed: boolean;
+}
+
+export interface CustomerQuotaResponse {
+  runs_per_day: number;
+  runs_unlimited?: boolean;
+  runs_used_today: number;
+  runs_remaining_today: number;
+  tokens_per_run: number;
+  max_file_bytes: number;
+  max_url_fetches_per_day: number;
+  url_fetches_used_today: number;
+  rate_limit_per_minute: number;
+  tokens_used_total: number;
+  usage_date: string;
+}
+
+export interface UploadedFileResponse {
+  file_id: string;
+  safe_filename: string;
+  detected_type: string;
+  byte_length: number;
+  page_count: number | null;
+  raw_sha256: string;
+  extracted_text: string;
+  injection_flagged: boolean;
+  injection_styles: string[];
+  injection_reasons: string[];
+  storage_backend: string;
+  storage_path: string | null;
+}
+
+export interface UrlFetchResponse {
+  final_url: string;
+  content_type: string;
+  byte_length: number;
+  raw_sha256: string;
+  extracted_text: string;
+  injection_flagged: boolean;
+  injection_styles: string[];
+  injection_reasons: string[];
+}
+
+export interface CustomerRunListItem {
+  execution_id: string;
+  customer_input_id: string;
+  task_preview: string;
+  run_kind: string;
+  status: string;
+  protection_status: string;
+  protection_level: string;
+  complexity: string;
+  topology: string;
+  mode: string;
+  claims_total: number;
+  claims_verified: number;
+  claims_flagged: number;
+  calm_message: string | null;
+  tokens_used: number;
+  created_at: string;
+}
+
+export interface CustomerRunDetailResponse {
+  execution_id: string;
+  customer_input_id: string;
+  task_text: string;
+  run_kind: string;
+  status: string;
+  protection_status: string;
+  protection_level: string;
+  mode: string;
+  complexity: string;
+  topology: string;
+  calm_message: string | null;
+  answer_text: string;
+  claims_total: number;
+  claims_verified: number;
+  claims_flagged: number;
+  tokens_used: number;
+  latency_ms: number;
+  injection_findings: Array<Record<string, unknown>>;
+  plan: Record<string, unknown> | null;
+  steps: Array<{
+    id: string;
+    agent_role: string;
+    hop_index: number;
+    attempt_number: number;
+    status: string;
+    preview: string;
+    text: string;
+    tokens_used: number;
+    latency_ms: number;
+    is_cached: boolean;
+  }>;
+  sources: Array<{
+    id: string;
+    source_id: string;
+    source_type: string;
+    label: string;
+    uri: string | null;
+    snippet: string;
+    raw_payload_sha256: string;
+  }>;
+  claims: Array<{
+    id: string;
+    origin_agent: string;
+    statement: string;
+    numeric_values: number[];
+    evidence_ids: string[];
+    verification_status: string;
+  }>;
+  verifications: Array<{
+    id: string;
+    claim_id: string;
+    tier: string;
+    status: string;
+    verifier_model: string | null;
+    numeric_check_passed: boolean | null;
+    evidence_anchored: boolean;
+    latency_ms: number;
+    reason_codes: string[];
+    rationale: string;
+    reviewed_by?: string | null;
+    checked_at?: string;
+  }>;
+  incident?: IncidentReportResponse | null;
+  created_at: string;
+}
+
+export interface CustomerClaimReviewResponse {
+  verification_id: string;
+  claim_id: string;
+  decision: "verified" | "rejected";
+  reviewed_by: string;
+  claims_total: number;
+  claims_verified: number;
+  claims_flagged: number;
+  protection_status: string;
+  calm_message: string | null;
+}
+
+export interface IncidentReportResponse {
+  id: string;
+  execution_id: string;
+  root_cause_claim_id: string | null;
+  root_cause_agent: string;
+  root_cause_kind: string;
+  final_status: string;
+  detection_evidence: string;
+  blast_radius_ratio: number;
+  preserved_steps: string[];
+  rerun_steps: string[];
+  before_text: string;
+  after_text: string;
+  plain_summary: string;
+  conflicts_note: string | null;
+  ladder_timeline: Array<{
+    step: number;
+    action_type: string;
+    status: string;
+    note: string;
+    latency_ms: number;
+    tokens_used: number;
+  }>;
+  attempts_count: number;
+  fix_tokens_used: number;
+  fix_latency_ms: number;
+  run_kind: string;
+  created_at: string;
+}
+
+export interface CustomerTelemetryBucket {
+  run_kind: string;
+  total_runs: number;
+  incidents: number;
+  fixed_and_verified: number;
+  provisional_runs: number;
+  fix_success_rate: number | null;
+  avg_fix_attempts: number;
+  avg_time_to_fix_ms: number;
+  fix_cost_tokens: number;
+  provisional_rate: number;
+  false_positive_rate: number;
+  defense_overhead_ratio: number;
+}
+
+export interface CustomerTelemetryResponse {
+  customer: CustomerTelemetryBucket;
+  test: CustomerTelemetryBucket;
+}
+
+export interface ChatSessionResponse {
+  id: string;
+  org_id: string;
+  workflow_execution_id: string | null;
+  title: string;
+  created_at: string;
+}
+
+export interface ChatCitation {
+  kind: string;
+  id: string;
+  label: string;
+}
+
+export interface ChatPendingAction {
+  action_id: string;
+  action_type: string;
+  label: string;
+  execution_id: string;
+  params: Record<string, unknown>;
+  confirmation_token?: string;
+  status: string;
+  result?: string;
+}
+
+export interface ChatMessageResponse {
+  id: string;
+  session_id: string;
+  role: string;
+  content: string;
+  citations: ChatCitation[];
+  pending_action: ChatPendingAction | null;
+  injection_flagged: boolean;
+  created_at: string;
+}
+
+export interface ShowcaseReplayItem {
+  execution_id: string;
+  replay: boolean;
+  run_kind: string;
+  label: string;
+  mode: string;
+  topology: string;
+  protection_status: string;
+  has_incident: boolean;
+  incident_summary: string | null;
+  tokens_used: number;
+  created_at: string;
+}
