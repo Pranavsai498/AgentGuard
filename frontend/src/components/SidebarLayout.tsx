@@ -29,7 +29,8 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
     allPages.find(
       (page) =>
         page.path === location.pathname ||
-        (page.path === "/my-runs" && location.pathname.startsWith("/my-runs/")),
+        (page.path === "/my-runs" && location.pathname.startsWith("/my-runs/")) ||
+        (page.path === "/lab-runs" && location.pathname.startsWith("/lab-runs/")),
     ) ?? (showCustomerSidebar ? CUSTOMER_NAV_PAGES[0] : NAV_PAGES[0]);
 
   const renderGroupedPages = (pages: typeof NAV_PAGES, closeOnClick: boolean) => {
@@ -132,7 +133,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
   return (
     <div className="flex min-h-screen bg-navy-950 text-slate-100">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-border-subtle bg-navy-900 lg:flex">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-border-subtle bg-navy-900/92 backdrop-blur-md lg:flex">
         <div className="flex h-16 items-center gap-3 border-b border-border-subtle px-5">
           <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-teal-accent/40 bg-teal-accent/15 text-teal-accent">
             <Shield className="h-5 w-5" aria-hidden="true" />
@@ -203,7 +204,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
 
       {/* Main content area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-navy-900/95 px-4 py-3 backdrop-blur sm:px-6">
+        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-navy-900/88 px-4 py-3 shadow-md shadow-black/25 backdrop-blur-md sm:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"

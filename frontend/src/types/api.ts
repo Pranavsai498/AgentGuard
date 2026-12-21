@@ -90,7 +90,35 @@ export interface ExecutionSummaryResponse {
   started_at: string | null;
   completed_at: string | null;
   error_message: string | null;
+  task_preview?: string | null;
   created_at: string;
+}
+
+export interface LabExecutionDetailResponse extends ExecutionSummaryResponse {
+  task_prompt: string;
+  steps: Array<{
+    id: string;
+    agent_role: string;
+    hop_index: number;
+    attempt_number: number;
+    status: string;
+    input_summary: Record<string, unknown>;
+    output_summary: Record<string, unknown>;
+    tokens_used: number;
+    latency_ms: number;
+    is_cached: boolean;
+    created_at: string;
+    updated_at: string;
+  }>;
+  evidence: Array<{
+    id: string;
+    source_type: string;
+    source_id: string;
+    uri: string | null;
+    snippet: string;
+    raw_payload_sha256: string;
+    captured_at: string;
+  }>;
 }
 
 export interface DagNodeResponse {
@@ -179,6 +207,11 @@ export interface OrgOverviewResponse {
     trust_score: number;
     quarantined: boolean;
     quarantine_reason: string | null;
+    verified_count?: number;
+    needs_review_count?: number;
+    rejected_count?: number;
+    total_claims?: number;
+    verification_rate?: number | null;
   }>;
   recent_events: Array<{
     sequence_number: number;

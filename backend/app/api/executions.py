@@ -12,14 +12,28 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.agents.orchestrator import run_topology_pipeline
 from app.core.config import RuntimeMode, Settings
 from app.core.logging import redact_text
 from app.database.session import get_db
-from app.models.entities import AgentExecution, EvidenceRecord, Workflow, WorkflowExecution
+from app.models.entities import (
+    AgentExecution,
+    Claim,
+    ClaimDependency,
+    CustomerInput,
+    EvidenceRecord,
+    IncidentReport,
+    InjectedFault,
+    RecoveryOperation,
+    RunPlan,
+    TelemetryMetric,
+    VerificationResultRecord,
+    Workflow,
+    WorkflowExecution,
+)
 from app.schemas.agents import (
     AgentExecutionResponse,
     AgentStepStatus,
@@ -60,6 +74,7 @@ router = APIRouter(tags=["executions"])
 def _summary_from_row(row: WorkflowExecution) -> ExecutionSummaryResponse:
     meta = dict(row.run_metadata)
     err = meta.get("error_message")
+    raw_prompt = str(meta.get("task_prompt") or "").strip()
     return ExecutionSummaryResponse(
         id=row.id,
         org_id=row.org_id,
@@ -75,6 +90,7 @@ def _summary_from_row(row: WorkflowExecution) -> ExecutionSummaryResponse:
         started_at=row.started_at,
         completed_at=row.completed_at,
         error_message=str(err) if err else None,
+        task_preview=raw_prompt[:140] if raw_prompt else None,
         created_at=row.created_at,
     )
 
@@ -403,16 +419,86 @@ def list_executions(
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    lab_only: Annotated[bool, Query()] = False,
 ) -> list[ExecutionSummaryResponse]:
     """Return execution history strictly belonging to principal.org_id."""
-    stmt = (
-        select(WorkflowExecution)
-        .where(WorkflowExecution.org_id == principal.org_id)
-        .order_by(WorkflowExecution.created_at.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    stmt = select(WorkflowExecution).where(WorkflowExecution.org_id == principal.org_id)
+    if lab_only:
+        has_customer_input = exists().where(
+            CustomerInput.workflow_execution_id == WorkflowExecution.id
+        )
+        stmt = stmt.where(~has_customer_input)
+    stmt = stmt.order_by(WorkflowExecution.created_at.desc()).limit(limit).offset(offset)
     return [_summary_from_row(row) for row in db.execute(stmt).scalars().all()]
+
+
+@router.delete(
+    "/orgs/{org_id}/executions/{execution_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete a lab-only execution and linked operational records (audit log kept)",
+)
+def delete_lab_execution(
+    execution_id: Annotated[str, Path(min_length=1, max_length=64)],
+    principal: Annotated[
+        OrgPrincipal,
+        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST)),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    """Cascade-delete a lab-only run and its linked records; audit_logs stays append-only."""
+    row = db.execute(
+        select(WorkflowExecution).where(
+            WorkflowExecution.id == execution_id,
+            WorkflowExecution.org_id == principal.org_id,
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found.")
+
+    linked_customer = db.execute(
+        select(CustomerInput.id).where(CustomerInput.workflow_execution_id == execution_id)
+    ).scalar_one_or_none()
+    if linked_customer is not None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lab execution not found (delete customer runs from Customer Past Runs).",
+        )
+
+    for model in (
+        IncidentReport,
+        RunPlan,
+        RecoveryOperation,
+        VerificationResultRecord,
+        ClaimDependency,
+        Claim,
+        EvidenceRecord,
+        AgentExecution,
+        InjectedFault,
+        TelemetryMetric,
+    ):
+        db.execute(
+            delete(model).where(
+                model.org_id == principal.org_id,
+                model.workflow_execution_id == execution_id,
+            )
+        )
+    db.execute(
+        delete(WorkflowExecution).where(
+            WorkflowExecution.org_id == principal.org_id,
+            WorkflowExecution.id == execution_id,
+        )
+    )
+    append_audit_log(
+        db,
+        org_id=principal.org_id,
+        actor_id=principal.user.user_id,
+        actor_role=principal.role.value,
+        event_type=AuditEventType.CONFIG_CHANGED,
+        resource_type="workflow_execution",
+        resource_id=execution_id,
+        payload={"action": "lab_run_deleted", "execution_id": execution_id},
+        commit=True,
+    )
 
 
 @router.get(
@@ -550,7 +636,7 @@ def issue_stream_token(
     execution_id: Annotated[str, Path(min_length=1, max_length=64)],
     principal: Annotated[
         OrgPrincipal,
-        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST, OrgRole.VIEWER)),
+        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST, OrgRole.VIEWER, OrgRole.CUSTOMER)),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> StreamTokenResponse:
@@ -563,6 +649,18 @@ def issue_stream_token(
     ).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found.")
+    if principal.role == OrgRole.CUSTOMER:
+        ci_id = db.execute(
+            select(CustomerInput.id).where(
+                CustomerInput.org_id == principal.org_id,
+                CustomerInput.workflow_execution_id == execution_id,
+                CustomerInput.deleted_by_customer.is_(False),
+            )
+        ).scalar_one_or_none()
+        if ci_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found."
+            )
 
     token_svc: StreamTokenService = request.app.state.stream_tokens
     token, ttl = token_svc.issue(

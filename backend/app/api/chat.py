@@ -235,6 +235,7 @@ def send_chat_message(
         execution_id=sess.workflow_execution_id,
         raw_message=body.content,
         settings=settings,
+        gateway=getattr(request.app.state, "llm_gateway", None),
     )
     user_msg.injection_flagged = bool(reply["injection_flagged"])
 

@@ -133,6 +133,10 @@ def test_split_screen_demo_overview_and_settings_never_leak_secrets(tmp_path: Pa
     assert overview.status_code == 200
     assert "totals" in overview.json()
 
+    recalc = client.post(f"/orgs/{org_id}/agents/recalculate-health", headers=headers)
+    assert recalc.status_code == 200
+    assert isinstance(recalc.json(), list)
+
     settings_resp = client.get(f"/orgs/{org_id}/settings", headers=headers)
     assert settings_resp.status_code == 200
     text = settings_resp.text
@@ -140,3 +144,32 @@ def test_split_screen_demo_overview_and_settings_never_leak_secrets(tmp_path: Pa
     assert "SyHiddenSecretMustNeverLeak" not in text
     assert TEST_JWT_SECRET not in text
     assert "sqlite" not in text.lower()
+
+    # Authenticated Live Demo persists as a lab-only run visible under ?lab_only=true.
+    demo_resp = client.post(
+        f"/orgs/{org_id}/demo/split-screen",
+        headers=headers,
+        json={
+            "topology": "linear",
+            "source_text": "Quarterly revenue reached $12.4 million with 142 enterprise customers.",
+            "agent_draft": "Quarterly revenue reached $19.8 million with 142 enterprise customers.",
+            "seed": 42,
+            "mode": "MOCK",
+        },
+    )
+    assert demo_resp.status_code == 200
+    lab_runs = client.get(f"/orgs/{org_id}/executions?lab_only=true", headers=headers).json()
+    assert len(lab_runs) == 1
+    assert "Verify draft against source:" in (lab_runs[0]["task_preview"] or "")
+    detail = client.get(f"/orgs/{org_id}/executions/{lab_runs[0]['id']}", headers=headers).json()
+    assert len(detail["steps"]) == 4
+    assert len(detail["evidence"]) == 1
+    assert client.get(f"/orgs/{org_id}/customer/runs", headers=headers).json() == []
+
+    # Lab delete removes the lab run and linked records while keeping audit logs intact.
+    del_resp = client.delete(f"/orgs/{org_id}/executions/{lab_runs[0]['id']}", headers=headers)
+    assert del_resp.status_code == 204
+    assert client.get(f"/orgs/{org_id}/executions?lab_only=true", headers=headers).json() == []
+    audit_resp = client.get(f"/orgs/{org_id}/audit-logs", headers=headers)
+    assert audit_resp.status_code == 200
+    assert any(a["event_type"] == "config_changed" for a in audit_resp.json())

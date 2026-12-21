@@ -15,11 +15,20 @@ interface RunChatPanelProps {
   title?: string;
 }
 
-const SUGGESTIONS = [
+const RUN_SUGGESTIONS = [
   "Summarize this run",
   "Why was a claim flagged?",
   "Show evidence sources",
   "What depends on this claim?",
+  "Show my metrics",
+];
+
+const GLOBAL_SUGGESTIONS = [
+  "What is AgentGuard?",
+  "What pages are available?",
+  "How does Tier 1 & Tier 2 work?",
+  "Explain the 7-step Fix Ladder",
+  "How is AgentGuard secured?",
   "Show my metrics",
 ];
 
@@ -122,12 +131,12 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
         </div>
         <span className="inline-flex items-center gap-1 rounded-full border border-teal-accent/30 bg-teal-accent/10 px-2 py-0.5 text-[10px] font-medium text-teal-200">
           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-          Grounded · Read-Only Tools
+          Direct AI · Read-Only Tools
         </span>
       </div>
 
       <div className="mt-3 flex flex-wrap gap-1.5">
-        {SUGGESTIONS.map((s) => (
+        {(executionId ? RUN_SUGGESTIONS : GLOBAL_SUGGESTIONS).map((s) => (
           <button
             key={s}
             type="button"
@@ -143,8 +152,10 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
       <div className="mt-4 max-h-80 space-y-2.5 overflow-y-auto rounded-xl border border-border-subtle bg-navy-950 p-3">
         {messages.length === 0 ? (
           <p className="py-6 text-center text-xs text-slate-400">
-            Ask a question about {executionId ? `run ${executionId.slice(0, 8)}` : "your workspace"}{" "}
-            — answers cite stored claim IDs and evidence only.
+            Ask me anything about AgentGuard,{" "}
+            {executionId ? `run ${executionId.slice(0, 8)}` : "your workspace & recent runs"}, or
+            any general topic — run answers cite stored IDs; general answers in LIVE mode are
+            labeled clearly.
           </p>
         ) : (
           messages.map((msg) => (
@@ -194,7 +205,7 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
           maxLength={1500}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Ask about claims, evidence, errors, or fixes..."
+          placeholder="Ask about AgentGuard, your runs, claims, fixes, or anything else..."
           className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
         />
         <button

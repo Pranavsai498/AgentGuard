@@ -416,3 +416,73 @@ def test_customer_inline_claim_review_and_org_isolation(tmp_path: Path) -> None:
     assert any(v["tier"] == "human_review" for v in after_data["verifications"])
     updated_claim = next(c for c in after_data["claims"] if c["id"] == claim_id)
     assert updated_claim["verification_status"] == "verified"
+
+
+def test_executions_lab_only_excludes_customer_runs(tmp_path: Path) -> None:
+    from app.models.entities import Organization, OrganizationMember, Workflow, WorkflowExecution
+
+    client, _settings = _build_env(tmp_path)
+    admin_tok = _make_jwt("adm-lab", "admin@example.com")
+    admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
+    client.get("/auth/me", headers=admin_hdr)
+
+    with client.app.state.session_factory() as db:  # type: ignore[attr-defined]
+        db.add(Organization(id="org-lab", name="Lab Org", slug="lab-org", plan="hackathon"))
+        db.flush()
+        db.add(OrganizationMember(org_id="org-lab", user_id="adm-lab", role="admin"))
+        wf = Workflow(
+            id="wf-lab-1",
+            org_id="org-lab",
+            name="Lab Pipeline",
+            description="Lab test workflow",
+            topology="linear",
+            definition={},
+            created_by="adm-lab",
+        )
+        db.add(wf)
+        db.flush()
+        db.add(
+            WorkflowExecution(
+                id="exec-lab-only",
+                org_id="org-lab",
+                workflow_id=wf.id,
+                initiated_by="adm-lab",
+                status="completed",
+                mode="MOCK",
+                defense_mode="agentguard",
+                topology="linear",
+                seed=7,
+                run_metadata={"task_prompt": "Lab-only diagnostic run"},
+            )
+        )
+        db.commit()
+
+    # Create a customer run inside the SAME org.
+    cust_run = client.post(
+        "/orgs/org-lab/customer/runs",
+        headers=admin_hdr,
+        json={
+            "task_text": "Summarize customer notes.",
+            "protection_level": "standard",
+            "sources": [{"label": "Note", "text": "Revenue reached $10M in Q3."}],
+        },
+    )
+    assert cust_run.status_code == 201
+    cust_exec_id = cust_run.json()["execution_id"]
+
+    # Default returns both runs (Claim Map still sees all executions).
+    all_ids = {r["id"] for r in client.get("/orgs/org-lab/executions", headers=admin_hdr).json()}
+    assert "exec-lab-only" in all_ids
+    assert cust_exec_id in all_ids
+
+    # lab_only=true returns ONLY the lab execution (customer run excluded).
+    lab_rows = client.get("/orgs/org-lab/executions?lab_only=true", headers=admin_hdr).json()
+    lab_ids = {r["id"] for r in lab_rows}
+    assert lab_ids == {"exec-lab-only"}
+    assert lab_rows[0]["task_preview"] == "Lab-only diagnostic run"
+
+    # Lab delete refuses customer-linked execution IDs.
+    assert (
+        client.delete(f"/orgs/org-lab/executions/{cust_exec_id}", headers=admin_hdr).status_code
+        == 404
+    )

@@ -273,12 +273,31 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5 rounded-2xl border border-border-subtle bg-navy-900 p-6">
         <div>
-          <label htmlFor="customer-task" className="block text-sm font-semibold text-white">
-            What should your AI team work on?
-          </label>
-          <p className="mt-0.5 text-xs text-slate-400">
-            Treated strictly as untrusted data. No faults are injected in customer runs.
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <label htmlFor="customer-task" className="block text-sm font-semibold text-white">
+                What should your AI team work on?
+              </label>
+              <p className="mt-0.5 text-xs text-slate-400">
+                Treated strictly as untrusted data. No faults are injected in customer runs.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 rounded-xl border border-teal-accent/30 bg-navy-950 px-3 py-1.5 text-xs">
+              <ShieldCheck className="h-4 w-4 text-teal-300" aria-hidden="true" />
+              <label htmlFor="protection-level" className="font-medium text-slate-300">
+                Protection:
+              </label>
+              <select
+                id="protection-level"
+                value={protectionLevel}
+                onChange={(e) => setProtectionLevel(e.target.value as "standard" | "strict")}
+                className="rounded-lg border border-border-subtle bg-navy-900 px-2.5 py-1 text-xs font-medium text-white focus:border-teal-accent focus:outline-none"
+              >
+                <option value="standard">Standard (Tier 1)</option>
+                <option value="strict">Strict (Tier 1 + Tier 2)</option>
+              </select>
+            </div>
+          </div>
           <textarea
             id="customer-task"
             rows={4}
@@ -417,18 +436,11 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
-          <div className="flex items-center gap-2 text-xs">
-            <ShieldCheck className="h-4 w-4 text-teal-300" aria-hidden="true" />
-            <span className="text-slate-300">Protection:</span>
-            <select
-              value={protectionLevel}
-              onChange={(e) => setProtectionLevel(e.target.value as "standard" | "strict")}
-              className="rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1.5 text-xs text-white focus:border-teal-accent focus:outline-none"
-            >
-              <option value="standard">Standard (Tier 1)</option>
-              <option value="strict">Strict (Tier 1 + Tier 2)</option>
-            </select>
-          </div>
+          <span className="text-xs text-slate-400">
+            {protectionLevel === "strict"
+              ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
+              : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
+          </span>
           <button
             type="submit"
             disabled={submitting || taskText.trim().length < 5}

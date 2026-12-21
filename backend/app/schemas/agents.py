@@ -214,6 +214,7 @@ class ExecutionSummaryResponse(BaseModel):
     started_at: datetime | None
     completed_at: datetime | None
     error_message: str | None
+    task_preview: str | None = None
     created_at: datetime
 
 

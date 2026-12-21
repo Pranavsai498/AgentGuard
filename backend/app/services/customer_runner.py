@@ -9,6 +9,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
@@ -157,6 +158,7 @@ def _ensure_customer_workflow(db: Session, org_id: str, user_id: str) -> Workflo
     if existing is not None:
         return existing
     wf = Workflow(
+        id=str(uuid4()),
         org_id=org_id,
         name=wf_name,
         description="Dynamic Planner/Router customer pipeline (no forced faults).",
@@ -165,7 +167,6 @@ def _ensure_customer_workflow(db: Session, org_id: str, user_id: str) -> Workflo
         created_by=user_id,
     )
     db.add(wf)
-    db.flush()
     return wf
 
 
@@ -243,7 +244,9 @@ def execute_customer_run(
         raise ValueError("run_kind for customer runner must be 'customer' or 'test'.")
 
     wf = _ensure_customer_workflow(db, org_id, user_id)
+    execution_id = str(uuid4())
     execution = WorkflowExecution(
+        id=execution_id,
         org_id=org_id,
         workflow_id=wf.id,
         initiated_by=user_id,
@@ -267,9 +270,9 @@ def execute_customer_run(
         },
     )
     db.add(execution)
+    # Flush workflow + execution together (1 round-trip) before UPDATE customer_inputs FK.
     db.flush()
     customer_input.workflow_execution_id = execution.id
-    db.flush()
 
     append_audit_log(
         db,
@@ -314,12 +317,24 @@ def execute_customer_run(
             },
             commit=False,
         )
+        _safe_publish(
+            broker,
+            execution.id,
+            org_id,
+            "injection_flagged",
+            {
+                "origin": "task",
+                "styles": list(task_scan.reason_codes),
+                "agent_role": "research",
+            },
+        )
 
     sources = build_source_entries(customer_input)
     evidence_by_source_id: dict[str, EvidenceRecord] = {}
     evidence_text_map: dict[str, str] = {}
     for src in sources:
         ev = EvidenceRecord(
+            id=str(uuid4()),
             org_id=org_id,
             workflow_execution_id=execution.id,
             source_type=src.source_type,
@@ -330,7 +345,6 @@ def execute_customer_run(
             meta={"label": src.label, "run_kind": run_kind},
         )
         db.add(ev)
-        db.flush()
         evidence_by_source_id[src.source_id] = ev
         evidence_text_map[ev.id] = ev.snippet
 
@@ -361,6 +375,7 @@ def execute_customer_run(
     execution.topology = plan.topology.value
     execution.max_hops = plan.max_hops
     run_plan_row = RunPlan(
+        id=str(uuid4()),
         org_id=org_id,
         workflow_execution_id=execution.id,
         complexity=plan.complexity,
@@ -372,7 +387,6 @@ def execute_customer_run(
         planner_model=plan.planner_model,
     )
     db.add(run_plan_row)
-    db.flush()
 
     findings: list[MistakeFinding] = []
     if not alignment.aligned:
@@ -417,9 +431,17 @@ def execute_customer_run(
     verified_count = 0
     final_answer = ""
     tier2_billing_error: str | None = None
+    tier2_cache: dict[tuple[str, tuple[float, ...], tuple[str, ...]], Any] = {}
 
     for step in plan.agents:
         budget.check_available(kill_switch_active=settings.global_kill_switch)
+        _safe_publish(
+            broker,
+            execution.id,
+            org_id,
+            "step_started",
+            {"agent_role": step.agent_role, "hop_index": step.step_order},
+        )
         step_t0 = time.perf_counter()
         if mode == RuntimeMode.LIVE and gateway is not None:
             wrapped_sources = "\n\n".join(
@@ -471,6 +493,7 @@ def execute_customer_run(
         ]
 
         agent_exec = AgentExecution(
+            id=str(uuid4()),
             org_id=org_id,
             workflow_execution_id=execution.id,
             agent_role=step.agent_role,
@@ -485,7 +508,6 @@ def execute_customer_run(
             is_cached=False,
         )
         db.add(agent_exec)
-        db.flush()
 
         extracted_out = extract_claims_rule_based(
             payload={"summary": step_text},
@@ -494,6 +516,7 @@ def execute_customer_run(
         step_claim_ids: list[str] = []
         for ex_claim in extracted_out.claims:
             row = ClaimRow(
+                id=str(uuid4()),
                 org_id=org_id,
                 workflow_execution_id=execution.id,
                 agent_execution_id=agent_exec.id,
@@ -506,9 +529,20 @@ def execute_customer_run(
                 verification_status=VerificationStatus.PENDING.value,
             )
             db.add(row)
-            db.flush()
             step_claim_ids.append(row.id)
             all_claim_rows.append(row)
+            _safe_publish(
+                broker,
+                execution.id,
+                org_id,
+                "claim_extracted",
+                {
+                    "claim_id": row.id,
+                    "agent_role": step.agent_role,
+                    "statement": ex_claim.statement[:180],
+                    "numeric_values": list(ex_claim.numeric_values)[:8],
+                },
+            )
 
             # Link DAG dependencies from previous step's first claim (preserves DAG acyclicity).
             for prev_cid in prior_claim_ids[:2]:
@@ -551,6 +585,20 @@ def execute_customer_run(
                     rationale=t1.rationale,
                 )
             )
+            _safe_publish(
+                broker,
+                execution.id,
+                org_id,
+                "tier1_result",
+                {
+                    "claim_id": row.id,
+                    "agent_role": step.agent_role,
+                    "status": t1.status.value,
+                    "latency_ms": t1.latency_ms,
+                    "reason_codes": list(t1.reason_codes)[:6],
+                    "statement": ex_claim.statement[:160],
+                },
+            )
             final_claim_status = t1.status
 
             # Tier 2 when Strict mode OR Standard/Complex flagged claims
@@ -585,43 +633,84 @@ def execute_customer_run(
                     )
                     final_claim_status = VerificationOutcome.NEEDS_REVIEW
                 else:
-                    t2_out = tier2_verifier.verify_flagged_claim(
-                        run_id=execution.id,
-                        claim_id=row.id,
-                        statement=ex_claim.statement,
-                        numeric_values=list(ex_claim.numeric_values),
-                        evidence_ids=list(ex_claim.evidence_ids),
-                        evidence_map=evidence_text_map,
-                        producer_model=settings.llm_default_model,
-                        verifier_model=settings.llm_verifier_model,
-                        mode=mode,
-                        seed=seed,
-                        budget=budget,
+                    t2_key = (
+                        " ".join(ex_claim.statement.lower().split()),
+                        tuple(round(float(n), 4) for n in ex_claim.numeric_values),
+                        tuple(ex_claim.evidence_ids),
                     )
-                    if "tier2_unavailable:BillingExhaustedError" in t2_out.result.reason_codes:
-                        tier2_billing_error = (
-                            f"Verifier '{settings.llm_verifier_model}' has no remaining "
-                            "billing credits"
+                    cached_t2 = tier2_cache.get(t2_key)
+                    if cached_t2 is not None:
+                        db.add(
+                            VerificationResultRecord(
+                                org_id=org_id,
+                                workflow_execution_id=execution.id,
+                                claim_id=row.id,
+                                tier=cached_t2.tier.value,
+                                status=cached_t2.status.value,
+                                verifier_model=cached_t2.verifier_model,
+                                numeric_check_passed=cached_t2.numeric_check_passed,
+                                schema_check_passed=cached_t2.schema_check_passed,
+                                evidence_anchored=cached_t2.evidence_anchored,
+                                latency_ms=0.0,
+                                tokens_used=0,
+                                reason_codes=[*cached_t2.reason_codes, "tier2_cached_same_run"],
+                                rationale=cached_t2.rationale,
+                            )
                         )
-                    total_tokens += t2_out.result.tokens_used
-                    db.add(
-                        VerificationResultRecord(
-                            org_id=org_id,
-                            workflow_execution_id=execution.id,
+                        final_claim_status = cached_t2.status
+                    else:
+                        t2_out = tier2_verifier.verify_flagged_claim(
+                            run_id=execution.id,
                             claim_id=row.id,
-                            tier=t2_out.result.tier.value,
-                            status=t2_out.result.status.value,
-                            verifier_model=t2_out.result.verifier_model,
-                            numeric_check_passed=t2_out.result.numeric_check_passed,
-                            schema_check_passed=t2_out.result.schema_check_passed,
-                            evidence_anchored=t2_out.result.evidence_anchored,
-                            latency_ms=t2_out.result.latency_ms,
-                            tokens_used=t2_out.result.tokens_used,
-                            reason_codes=list(t2_out.result.reason_codes),
-                            rationale=t2_out.result.rationale,
+                            statement=ex_claim.statement,
+                            numeric_values=list(ex_claim.numeric_values),
+                            evidence_ids=list(ex_claim.evidence_ids),
+                            evidence_map=evidence_text_map,
+                            producer_model=settings.llm_default_model,
+                            verifier_model=settings.llm_verifier_model,
+                            mode=mode,
+                            seed=seed,
+                            budget=budget,
                         )
+                        if "tier2_unavailable:BillingExhaustedError" in t2_out.result.reason_codes:
+                            tier2_billing_error = (
+                                f"Verifier '{settings.llm_verifier_model}' has no remaining "
+                                "billing credits"
+                            )
+                        else:
+                            tier2_cache[t2_key] = t2_out.result
+                        total_tokens += t2_out.result.tokens_used
+                        db.add(
+                            VerificationResultRecord(
+                                org_id=org_id,
+                                workflow_execution_id=execution.id,
+                                claim_id=row.id,
+                                tier=t2_out.result.tier.value,
+                                status=t2_out.result.status.value,
+                                verifier_model=t2_out.result.verifier_model,
+                                numeric_check_passed=t2_out.result.numeric_check_passed,
+                                schema_check_passed=t2_out.result.schema_check_passed,
+                                evidence_anchored=t2_out.result.evidence_anchored,
+                                latency_ms=t2_out.result.latency_ms,
+                                tokens_used=t2_out.result.tokens_used,
+                                reason_codes=list(t2_out.result.reason_codes),
+                                rationale=t2_out.result.rationale,
+                            )
+                        )
+                        final_claim_status = t2_out.result.status
+                    _safe_publish(
+                        broker,
+                        execution.id,
+                        org_id,
+                        "tier2_result",
+                        {
+                            "claim_id": row.id,
+                            "agent_role": step.agent_role,
+                            "status": final_claim_status.value,
+                            "cached": cached_t2 is not None,
+                            "verifier_model": settings.llm_verifier_model,
+                        },
                     )
-                    final_claim_status = t2_out.result.status
 
             row.verification_status = final_claim_status.value
             if final_claim_status == VerificationOutcome.VERIFIED:
@@ -683,6 +772,8 @@ def execute_customer_run(
     all_step_roles = [s.agent_role for s in plan.agents]
     incident_id: str | None = None
     if findings and (plan.complexity != "simple" or any(f.severity == "high" for f in findings)):
+        # Single batched flush so the Fix Ladder DAG query sees all pending claims and edges.
+        db.flush()
         ladder = run_fix_ladder(
             db=db,
             org_id=org_id,
@@ -705,6 +796,7 @@ def execute_customer_run(
             budget=budget,
             run_kind=run_kind,
             force_reverification_fail=force_reverification_fail,
+            broker=broker,
         )
         total_tokens += ladder.tokens_used
         final_answer = ladder.repaired_answer

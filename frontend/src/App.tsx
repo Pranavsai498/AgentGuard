@@ -18,6 +18,9 @@ const CustomerRunDetailPage = lazy(() =>
 const IncidentReportsPage = lazy(() =>
   import("./pages/IncidentReportsPage").then((m) => ({ default: m.IncidentReportsPage })),
 );
+const LabRunsPage = lazy(() =>
+  import("./pages/LabRunsPage").then((m) => ({ default: m.LabRunsPage })),
+);
 const MyRunsPage = lazy(() =>
   import("./pages/MyRunsPage").then((m) => ({ default: m.MyRunsPage })),
 );
@@ -33,8 +36,8 @@ const ProvenanceDagPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
-const UsagePage = lazy(() =>
-  import("./pages/UsagePage").then((m) => ({ default: m.UsagePage })),
+const ProfilePage = lazy(() =>
+  import("./pages/ProfilePage").then((m) => ({ default: m.ProfilePage })),
 );
 
 function AppShell() {
@@ -54,13 +57,22 @@ function AppShell() {
             <Route path="/my-runs/:executionId" element={<CustomerRunDetailPage />} />
             <Route path="/incidents" element={<IncidentReportsPage />} />
             <Route path="/ask" element={<AskAgentGuardPage />} />
-            <Route path="/usage" element={<UsagePage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/usage" element={<Navigate to="/profile" replace />} />
 
             <Route
               path="/"
               element={
                 isCustomer ? <Navigate to="/workspace" replace /> : <OverviewPage health={health} />
               }
+            />
+            <Route
+              path="/lab-runs"
+              element={isCustomer ? <Navigate to="/workspace" replace /> : <LabRunsPage />}
+            />
+            <Route
+              path="/lab-runs/:executionId"
+              element={<Navigate to={isCustomer ? "/workspace" : "/lab-runs"} replace />}
             />
             <Route
               path="/provenance-dag"

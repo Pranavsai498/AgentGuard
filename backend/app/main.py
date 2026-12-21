@@ -21,7 +21,7 @@ from app.api.orgs import router as orgs_router
 from app.api.provenance import router as provenance_router
 from app.api.recovery import router as recovery_router
 from app.api.telemetry import router as telemetry_router
-from app.core.config import Settings, get_settings
+from app.core.config import AppEnvironment, Settings, get_settings
 from app.core.logging import configure_logging
 from app.database.session import build_engine, build_session_factory
 from app.security.auth import SupabaseJwtVerifier
@@ -45,6 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     jwt_verifier = SupabaseJwtVerifier(resolved_settings)
     shutdown_event = threading.Event()
 
+    tier1_verifier = Tier1Verifier()
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         logger.info(
@@ -58,6 +60,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "auth_configured": resolved_settings.auth_configured,
             },
         )
+        if resolved_settings.app_env != AppEnvironment.TEST:
+            threading.Thread(
+                target=tier1_verifier.warmup,
+                name="tier1-warmup",
+                daemon=True,
+            ).start()
         yield
         shutdown_event.set()
         if engine is not None:
@@ -88,7 +96,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.execution_broker = ExecutionBroker()
     gateway = LiteLLMGateway(resolved_settings, cache=ResponseCache())
     app.state.llm_gateway = gateway
-    app.state.tier1_verifier = Tier1Verifier()
+    app.state.tier1_verifier = tier1_verifier
     app.state.tier2_verifier = Tier2Verifier(
         gateway=gateway,
         allow_same_provider=resolved_settings.allow_same_provider_verifier,

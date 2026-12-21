@@ -18,6 +18,11 @@ _NUMBER_RE = re.compile(
     r"(?<![A-Za-z0-9_])(-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%|[BMK])?(?![A-Za-z0-9_])"
 )
 _INLINE_ENUM_RE = re.compile(r"(?:^|[\s:;,.(])(\d{1,2})\)(?=\s)")
+_LABEL_INDEX_RE = re.compile(
+    r"\b(?:source|step|hop|part|section|option|phase|item|table|figure|doc|document|report|note)"
+    r"\s+\d+\b",
+    re.IGNORECASE,
+)
 _ENTITY_RE = re.compile(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,3})\b")
 _LEADING_LIST_RE = re.compile(r"^(?:[-*•]\s+|\d+[.)]\s+)+")
 _NON_CLAIM_PREFIX_RE = re.compile(
@@ -94,8 +99,8 @@ _EXTRACTOR_SYSTEM_PROMPT = (
 
 
 def extract_numbers(text: str) -> list[float]:
-    """Deterministically extract numeric values (ignoring years and inline 1)/2) markers)."""
-    cleaned = _INLINE_ENUM_RE.sub(" ", text)
+    """Deterministically extract numeric values (ignoring years, 1) markers, and Source N)."""
+    cleaned = _LABEL_INDEX_RE.sub(" ", _INLINE_ENUM_RE.sub(" ", text))
     values: list[float] = []
     for match in _NUMBER_RE.finditer(cleaned):
         raw_num = match.group(1).replace("$", "").replace(",", "")
@@ -130,7 +135,7 @@ def _is_verifiable_claim(statement: str) -> bool:
         return False
     if _HEADING_STUB_RE.match(collapsed):
         return False
-    alpha_words = re.findall(r"[A-Za-z]{2,}", collapsed)
+    alpha_words = re.findall(r"[A-Za-z][A-Za-z0-9]{1,}", collapsed)
     min_words = 2 if extract_numbers(collapsed) else 3
     if len(alpha_words) < min_words:
         return False

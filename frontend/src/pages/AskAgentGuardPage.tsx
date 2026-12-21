@@ -37,13 +37,13 @@ export function AskAgentGuardPage() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-navy-900 px-4 py-3 text-xs">
-        <span className="text-slate-300">Scope chat to a run (or leave global for metrics):</span>
+        <span className="text-slate-300">Scope chat to a run (or leave global for any question):</span>
         <select
           value={selectedRunId}
           onChange={(e) => setSelectedRunId(e.target.value)}
           className="max-w-sm rounded-lg border border-border-subtle bg-navy-950 px-3 py-1.5 text-xs text-white focus:border-teal-accent focus:outline-none"
         >
-          <option value="">Global Workspace (Metrics &amp; Guidance)</option>
+          <option value="">Global Workspace (Metrics &amp; General Q&amp;A)</option>
           {runs.map((r) => (
             <option key={r.execution_id} value={r.execution_id}>
               {r.execution_id.slice(0, 8)} — {r.task_preview.slice(0, 56)}

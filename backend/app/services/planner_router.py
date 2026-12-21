@@ -37,16 +37,42 @@ _COMPLEX_KEYWORDS = (
     "architecture",
     "roadmap",
 )
-_OUTPUT_PATTERNS: tuple[tuple[str, str], ...] = (
-    ("table", "table"),
-    ("bullet", "bullet_list"),
-    ("list", "bullet_list"),
-    ("json", "json"),
-    ("report", "report"),
-    ("memo", "memo"),
-    ("email", "email"),
-    ("brief", "brief"),
-    ("summary", "summary"),
+_OUTPUT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(
+            r"\b(?:(?:a|an|the|in\s+a|as\s+a|into\s+a|comparison|markdown)\s+)?table(?:-style)?\b",
+            re.IGNORECASE,
+        ),
+        "table",
+    ),
+    (
+        re.compile(
+            r"\b(?:bullets?|bulleted\s+list|(?:as|in)\s+a\s+list|numbered\s+list|list\s+of\b)",
+            re.IGNORECASE,
+        ),
+        "bullet_list",
+    ),
+    (re.compile(r"\bjson\b", re.IGNORECASE), "json"),
+    (
+        re.compile(
+            r"\b(?:(?:a|an|the|short|concise|brief|full|detailed|structured|executive|"
+            r"comparison|written|final|formal|status|audit|quarterly|annual|monthly|weekly|"
+            r"one-page|comprehensive)\s+report|report\s+(?:format|with|summarizing|showing|"
+            r"containing))\b",
+            re.IGNORECASE,
+        ),
+        "report",
+    ),
+    (re.compile(r"\bmemo\b", re.IGNORECASE), "memo"),
+    (re.compile(r"\bemail\b", re.IGNORECASE), "email"),
+    (
+        re.compile(
+            r"\b(?:a|an|the|short|concise|executive|written|final)\s+brief\b",
+            re.IGNORECASE,
+        ),
+        "brief",
+    ),
+    (re.compile(r"\bsummary\b", re.IGNORECASE), "summary"),
 )
 
 
@@ -123,10 +149,9 @@ def classify_task_complexity(
 
 
 def detect_requested_output(task_text: str) -> str:
-    """Extract requested output format hint from the customer's task."""
-    lowered = task_text.lower()
-    for needle, label in _OUTPUT_PATTERNS:
-        if needle in lowered:
+    """Extract requested output format hint without mistaking verbs like 'report X' for nouns."""
+    for pattern, label in _OUTPUT_PATTERNS:
+        if pattern.search(task_text):
             return label
     return "summary"
 

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
+from datetime import UTC, datetime
 from typing import Annotated, Any
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,18 +17,22 @@ from app.core.config import RuntimeMode, Settings
 from app.database.session import get_db
 from app.models.entities import (
     Agent,
+    AgentExecution,
     AuditLog,
     Claim,
+    EvidenceRecord,
     RecoveryOperation,
     VerificationResultRecord,
     Workflow,
     WorkflowExecution,
 )
-from app.schemas.core import TopologyType, VerificationOutcome
+from app.schemas.core import AuditEventType, TopologyType, VerificationOutcome
 from app.security.auth import OrgPrincipal, OrgRole, require_org_role
 from app.security.claim_extractor import extract_claims_rule_based
+from app.services.audit import append_audit_log
 from app.services.llm_gateway import LiteLLMGateway, RunBudgetTracker
 from app.services.mistake_detector import find_best_grounding_snippet
+from app.services.provenance_dag import compute_node_trust_score
 from app.services.tier1_verifier import Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
 
@@ -357,6 +364,139 @@ def split_screen_preview(
     return _run_split_screen(settings=settings, gateway=gateway, tier1=tier1, tier2=tier2, req=body)
 
 
+def _ensure_lab_demo_workflow(db: Session, org_id: str, user_id: str) -> Workflow:
+    wf_name = "Lab Live Demo"
+    existing = (
+        db.query(Workflow).filter(Workflow.org_id == org_id, Workflow.name == wf_name).first()
+    )
+    if existing is not None:
+        return existing
+    wf = Workflow(
+        id=str(uuid4()),
+        org_id=org_id,
+        name=wf_name,
+        description="Authenticated side-by-side Live Demo verification runs.",
+        topology="linear",
+        definition={"pipeline": "lab_live_demo", "forced_faults": False},
+        created_by=user_id,
+    )
+    db.add(wf)
+    return wf
+
+
+def _persist_lab_demo_run(
+    *,
+    db: Session,
+    org_id: str,
+    user_id: str,
+    actor_role: str,
+    req: SplitScreenDemoRequest,
+    resp: SplitScreenDemoResponse,
+) -> None:
+    """Persist an authenticated Live Demo run as a lab-only WorkflowExecution."""
+    now = datetime.now(UTC)
+    wf = _ensure_lab_demo_workflow(db, org_id, user_id)
+    exec_id = str(uuid4())
+    prompt_preview = f"Verify draft against source: {req.agent_draft[:180]}"
+    execution = WorkflowExecution(
+        id=exec_id,
+        org_id=org_id,
+        workflow_id=wf.id,
+        initiated_by=user_id,
+        status="completed",
+        mode=req.mode.value,
+        defense_mode="agentguard",
+        topology=req.topology.value,
+        seed=req.seed,
+        local_only_mode=(req.mode == RuntimeMode.MOCK),
+        max_hops=4,
+        max_retries=0,
+        token_budget=2000,
+        time_limit_seconds=30,
+        tokens_used=0,
+        started_at=now,
+        completed_at=now,
+        run_metadata={
+            "run_kind": "lab_demo",
+            "task_prompt": prompt_preview,
+            "right_detected": resp.right_detected,
+            "right_healed": resp.right_healed,
+        },
+    )
+    db.add(execution)
+    db.flush()
+
+    ev_sha = hashlib.sha256(req.source_text.encode("utf-8")).hexdigest()
+    db.add(
+        EvidenceRecord(
+            id=str(uuid4()),
+            org_id=org_id,
+            workflow_execution_id=exec_id,
+            source_type="user_input",
+            source_id="src-1",
+            uri=None,
+            snippet=req.source_text[:8000],
+            raw_payload_sha256=ev_sha,
+            meta={"label": "Live Demo Source", "run_kind": "lab_demo"},
+        )
+    )
+
+    last_frame = resp.frames[-1] if resp.frames else None
+    step_outputs = [
+        ("research", 0, req.source_text[:2000], 0.0),
+        ("analysis", 1, req.agent_draft[:2000], resp.left_latency_ms),
+        (
+            "verification",
+            2,
+            (
+                "Mismatch detected and re-grounded from source."
+                if resp.right_healed
+                else "Mismatch detected; draft softened honestly (no matching snippet)."
+                if resp.right_detected
+                else "Draft matched source evidence cleanly."
+            ),
+            resp.right_latency_ms,
+        ),
+        ("report", 3, resp.healed_output[:2000], 0.0),
+    ]
+    for role, hop, text, lat_ms in step_outputs:
+        node_state = last_frame.right_nodes.get(role, "completed") if last_frame else "completed"
+        db.add(
+            AgentExecution(
+                id=str(uuid4()),
+                org_id=org_id,
+                workflow_execution_id=exec_id,
+                agent_role=role,
+                hop_index=hop,
+                attempt_number=1,
+                status=node_state,
+                idempotency_key=f"{exec_id}:{role}:{hop}:1",
+                input_summary={"source": "lab_live_demo"},
+                output_summary={"text": text, "preview": text[:240]},
+                tokens_used=0,
+                latency_ms=round(lat_ms, 3),
+                is_cached=False,
+            )
+        )
+
+    append_audit_log(
+        db,
+        org_id=org_id,
+        actor_id=user_id,
+        actor_role=actor_role,
+        event_type=AuditEventType.WORKFLOW_RUN_COMPLETED,
+        resource_type="workflow_execution",
+        resource_id=exec_id,
+        payload={
+            "run_kind": "lab_demo",
+            "mode": req.mode.value,
+            "right_detected": resp.right_detected,
+            "right_healed": resp.right_healed,
+        },
+        commit=True,
+    )
+
+
 @router.post(
     "/orgs/{org_id}/demo/split-screen",
     response_model=SplitScreenDemoResponse,
@@ -369,14 +509,85 @@ def split_screen_org(
         OrgPrincipal,
         Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST, OrgRole.VIEWER)),
     ],
+    db: Annotated[Session, Depends(get_db)],
 ) -> SplitScreenDemoResponse:
-    """Run the side-by-side split-screen demo for an authenticated organization member."""
-    del principal
+    """Run and persist the side-by-side Live Demo for an authenticated lab member."""
     settings: Settings = request.app.state.settings
     gateway: LiteLLMGateway = request.app.state.llm_gateway
     tier1: Tier1Verifier = request.app.state.tier1_verifier
     tier2: Tier2Verifier = request.app.state.tier2_verifier
-    return _run_split_screen(settings=settings, gateway=gateway, tier1=tier1, tier2=tier2, req=body)
+    resp = _run_split_screen(settings=settings, gateway=gateway, tier1=tier1, tier2=tier2, req=body)
+    _persist_lab_demo_run(
+        db=db,
+        org_id=principal.org_id,
+        user_id=principal.user.user_id,
+        actor_role=principal.role.value,
+        req=body,
+        resp=resp,
+    )
+    return resp
+
+
+def _compute_agent_health_rows(db: Session, org_id: str) -> list[dict[str, Any]]:
+    """Compute honest per-agent Beta-Laplace trust and claim breakdowns from real DB rows."""
+    claims = db.execute(select(Claim).where(Claim.org_id == org_id)).scalars().all()
+    existing_agents = {
+        a.name: a
+        for a in db.execute(select(Agent).where(Agent.org_id == org_id).order_by(Agent.name.asc()))
+        .scalars()
+        .all()
+    }
+    inj_claim_ids = {
+        v.claim_id
+        for v in db.execute(
+            select(VerificationResultRecord).where(VerificationResultRecord.org_id == org_id)
+        )
+        .scalars()
+        .all()
+        if any(str(code).startswith("injection:") for code in (v.reason_codes or []))
+    }
+
+    buckets: dict[str, dict[str, int]] = {}
+    for cl in claims:
+        b = buckets.setdefault(
+            cl.origin_agent,
+            {"verified": 0, "rejected": 0, "uncertain": 0, "injection": 0},
+        )
+        if cl.id in inj_claim_ids:
+            b["injection"] += 1
+        if cl.verification_status == "verified":
+            b["verified"] += 1
+        elif cl.verification_status == "rejected":
+            b["rejected"] += 1
+        else:
+            b["uncertain"] += 1
+
+    all_names = sorted(set(existing_agents.keys()) | set(buckets.keys()))
+    rows: list[dict[str, Any]] = []
+    for name in all_names:
+        b = buckets.get(name, {"verified": 0, "rejected": 0, "uncertain": 0, "injection": 0})
+        total = b["verified"] + b["rejected"] + b["uncertain"]
+        score, quarantined, reason = compute_node_trust_score(
+            verified_count=b["verified"],
+            rejected_count=b["rejected"],
+            uncertain_count=b["uncertain"],
+            injection_count=b["injection"],
+        )
+        ver_rate = round(b["verified"] / total, 4) if total > 0 else None
+        rows.append(
+            {
+                "name": name,
+                "trust_score": score,
+                "quarantined": quarantined,
+                "quarantine_reason": reason,
+                "verified_count": b["verified"],
+                "needs_review_count": b["uncertain"],
+                "rejected_count": b["rejected"],
+                "total_claims": total,
+                "verification_rate": ver_rate,
+            }
+        )
+    return rows
 
 
 @router.get(
@@ -390,7 +601,7 @@ def get_org_overview(
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, Any]:
-    """Return real stored counts, recent security audit events, and agent trust health."""
+    """Return real stored counts, recent security audit events, and live agent trust health."""
     org_id = principal.org_id
     workflows = db.scalar(select(func.count(Workflow.id)).where(Workflow.org_id == org_id)) or 0
     executions = (
@@ -416,11 +627,7 @@ def get_org_overview(
         or 0
     )
 
-    agents = (
-        db.execute(select(Agent).where(Agent.org_id == org_id).order_by(Agent.name.asc()))
-        .scalars()
-        .all()
-    )
+    agent_rows = _compute_agent_health_rows(db, org_id)
     events = (
         db.execute(
             select(AuditLog)
@@ -440,15 +647,7 @@ def get_org_overview(
             "recoveries": int(recoveries),
             "flagged_verifications": int(flagged_verifs),
         },
-        "agents": [
-            {
-                "name": a.name,
-                "trust_score": a.trust_score,
-                "quarantined": a.quarantined,
-                "quarantine_reason": a.quarantine_reason,
-            }
-            for a in agents
-        ],
+        "agents": agent_rows,
         "recent_events": [
             {
                 "sequence_number": ev.sequence_number,
@@ -460,6 +659,54 @@ def get_org_overview(
             for ev in events
         ],
     }
+
+
+@router.post(
+    "/orgs/{org_id}/agents/recalculate-health",
+    summary="Recompute and persist agent trust scores honestly from current DB claims",
+)
+def recalculate_agent_health(
+    principal: Annotated[
+        OrgPrincipal,
+        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST)),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    """Sync agents.trust_score and quarantine flags from real persisted claims."""
+    org_id = principal.org_id
+    rows = _compute_agent_health_rows(db, org_id)
+    existing = {
+        a.name: a for a in db.execute(select(Agent).where(Agent.org_id == org_id)).scalars().all()
+    }
+    for row in rows:
+        agent = existing.get(row["name"])
+        if agent is None:
+            agent = Agent(
+                id=str(uuid4()),
+                org_id=org_id,
+                name=row["name"],
+                role=row["name"],
+                trust_score=row["trust_score"],
+                quarantined=row["quarantined"],
+                quarantine_reason=row["quarantine_reason"],
+            )
+            db.add(agent)
+        else:
+            agent.trust_score = row["trust_score"]
+            agent.quarantined = row["quarantined"]
+            agent.quarantine_reason = row["quarantine_reason"]
+    append_audit_log(
+        db,
+        org_id=org_id,
+        actor_id=principal.user.user_id,
+        actor_role=principal.role.value,
+        event_type=AuditEventType.CONFIG_CHANGED,
+        resource_type="agent_health",
+        resource_id=org_id,
+        payload={"action": "agent_health_recalculated", "agents_updated": len(rows)},
+        commit=True,
+    )
+    return rows
 
 
 @router.get(

@@ -13,6 +13,7 @@ import type {
   ExecutionSummaryResponse,
   HealthResponse,
   IncidentReportResponse,
+  LabExecutionDetailResponse,
   MeResponse,
   OrgOverviewResponse,
   OrganizationResponse,
@@ -196,10 +197,36 @@ export async function verifyAuditLogs(
 export async function listExecutions(
   accessToken: string,
   orgId: string,
+  labOnly = false,
 ): Promise<ExecutionSummaryResponse[]> {
+  const qs = labOnly ? "limit=50&lab_only=true" : "limit=50";
   return requestJson<ExecutionSummaryResponse[]>(
-    `/orgs/${encodeURIComponent(orgId)}/executions?limit=50`,
+    `/orgs/${encodeURIComponent(orgId)}/executions?${qs}`,
     { method: "GET" },
+    accessToken,
+  );
+}
+
+export async function getLabExecutionDetail(
+  accessToken: string,
+  orgId: string,
+  executionId: string,
+): Promise<LabExecutionDetailResponse> {
+  return requestJson<LabExecutionDetailResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/executions/${encodeURIComponent(executionId)}`,
+    { method: "GET" },
+    accessToken,
+  );
+}
+
+export async function deleteLabExecution(
+  accessToken: string,
+  orgId: string,
+  executionId: string,
+): Promise<void> {
+  return requestJson<void>(
+    `/orgs/${encodeURIComponent(orgId)}/executions/${encodeURIComponent(executionId)}`,
+    { method: "DELETE" },
     accessToken,
   );
 }
@@ -266,6 +293,17 @@ export async function fetchOrgOverview(
   return requestJson<OrgOverviewResponse>(
     `/orgs/${encodeURIComponent(orgId)}/overview`,
     { method: "GET" },
+    accessToken,
+  );
+}
+
+export async function recalculateAgentHealth(
+  accessToken: string,
+  orgId: string,
+): Promise<OrgOverviewResponse["agents"]> {
+  return requestJson<OrgOverviewResponse["agents"]>(
+    `/orgs/${encodeURIComponent(orgId)}/agents/recalculate-health`,
+    { method: "POST" },
     accessToken,
   );
 }

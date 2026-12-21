@@ -6,7 +6,11 @@ import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
 import type { CustomerRunListItem } from "../types/api";
 
-export function MyRunsPage() {
+interface MyRunsPageProps {
+  basePath?: string;
+}
+
+export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
   const auth = useAuth();
   const [runs, setRuns] = useState<CustomerRunListItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -106,7 +110,7 @@ export function MyRunsPage() {
               </div>
               <div className="flex items-center gap-2">
                 <Link
-                  to={`/my-runs/${run.execution_id}`}
+                  to={`${basePath}/${run.execution_id}`}
                   className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-teal-200 hover:border-teal-accent/50"
                 >
                   Open

@@ -1,8 +1,10 @@
 import { Pause, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ApiClientError, runSplitScreenDemo } from "../api/client";
 import { useAuth } from "../contexts/AuthContext";
 import type { RuntimeMode, SplitScreenDemoResponse } from "../types/api";
+import { AgentRingLiveView } from "./agentRing/AgentRingLiveView";
+import { buildEventsFromLabDemo } from "./agentRing/ringReducer";
 import { ModeBadge } from "./ModeBadge";
 
 const STAGES = ["research", "analysis", "verification", "report"] as const;
@@ -21,9 +23,13 @@ const DEFAULT_DRAFT = "Quarterly revenue reached $19.8 million with 142 enterpri
 
 interface SplitScreenDemoProps {
   defaultMode?: RuntimeMode;
+  localOnlyMode?: boolean;
 }
 
-export function SplitScreenDemo({ defaultMode = "MOCK" }: SplitScreenDemoProps) {
+export function SplitScreenDemo({
+  defaultMode = "MOCK",
+  localOnlyMode = false,
+}: SplitScreenDemoProps) {
   const auth = useAuth();
   const [topology, setTopology] = useState<"linear" | "star" | "mesh">("linear");
   const [sourceText, setSourceText] = useState(DEFAULT_SOURCE);
@@ -78,6 +84,8 @@ export function SplitScreenDemo({ defaultMode = "MOCK" }: SplitScreenDemoProps) 
   };
 
   const frame = result?.frames[frameIdx] ?? null;
+  const ringEvents = useMemo(() => (result ? buildEventsFromLabDemo(result) : []), [result]);
+  const isCustomer = auth.selectedOrg?.role === "customer";
 
   return (
     <section
@@ -175,6 +183,17 @@ export function SplitScreenDemo({ defaultMode = "MOCK" }: SplitScreenDemoProps) 
       </div>
 
       {error ? <p className="text-xs text-red-300">{error}</p> : null}
+
+      {/* Shared AgentGuard Ring Live View (idle walkthrough or real demo run events) */}
+      <AgentRingLiveView
+        events={ringEvents}
+        topology={topology}
+        mode={result ? (result.mode === "LIVE" ? "LIVE" : "MOCK") : activeMode}
+        localOnlyMode={localOnlyMode}
+        isCustomerRole={isCustomer}
+        autoPlay={Boolean(result)}
+        title="AgentGuard Ring · Lab Live Demo"
+      />
 
       {result && frame ? (
         <div className="space-y-4">

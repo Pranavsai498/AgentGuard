@@ -29,6 +29,7 @@ from app.models.entities import (
 )
 from app.schemas.core import AuditEventType, VerificationOutcome
 from app.services.audit import append_audit_log
+from app.services.execution_events import ExecutionBroker
 from app.services.llm_gateway import RunBudgetTracker
 from app.services.mistake_detector import (
     MistakeFinding,
@@ -177,6 +178,7 @@ def run_fix_ladder(
     budget: RunBudgetTracker,
     run_kind: str,
     force_reverification_fail: bool = False,
+    broker: ExecutionBroker | None = None,
 ) -> FixLadderOutcome:
     """Climb the bounded 7-step Fix Ladder ONLY when concrete findings exist."""
     agent = RecoveryAgent()
@@ -226,6 +228,27 @@ def run_fix_ladder(
         affected_roles = [primary.origin_agent]
     preserved_roles = [r for r in all_step_roles if r not in affected_roles]
 
+    def _emit(event_type: str, data: dict[str, Any]) -> None:
+        if broker is not None:
+            broker.publish(
+                execution_id=execution.id,
+                org_id=org_id,
+                event_type=event_type,
+                data=data,
+            )
+
+    _emit(
+        "root_cause_found",
+        {
+            "root_agent": primary.origin_agent,
+            "root_kind": primary.kind,
+            "claim_id": trigger_claim_id,
+            "affected_agents": affected_roles,
+            "preserved_agents": preserved_roles,
+            "evidence_summary": primary.evidence_summary[:220],
+        },
+    )
+
     before_text = current_answer
     repaired_text = current_answer
     repaired_statement = target_claim.statement if target_claim else primary.evidence_summary
@@ -244,43 +267,69 @@ def run_fix_ladder(
         except Exception:
             return False
 
-    # Step 1: Tier 2 re-check against raw evidence
+    # Step 1: Tier 2 re-check against raw evidence (reuse existing Tier 2 result if already run)
     t0 = time.perf_counter()
     t2_status = VerificationOutcome.NEEDS_REVIEW
     if _within_budget() and trigger_claim_id is not None:
-        t2_out = tier2_verifier.verify_flagged_claim(
-            run_id=execution.id,
-            claim_id=trigger_claim_id,
-            statement=repaired_statement,
-            numeric_values=repaired_nums,
-            evidence_ids=repaired_ev_ids,
-            evidence_map=evidence_text_map,
-            producer_model=settings.llm_default_model,
-            verifier_model=settings.llm_verifier_model,
-            mode=mode,
-            seed=seed,
-            budget=budget,
-        )
-        t2_status = t2_out.result.status
-        total_tokens += t2_out.result.tokens_used
-        db.add(
-            VerificationResultRecord(
-                org_id=org_id,
-                workflow_execution_id=execution.id,
-                claim_id=trigger_claim_id,
-                tier=t2_out.result.tier.value,
-                status=t2_out.result.status.value,
-                verifier_model=t2_out.result.verifier_model,
-                numeric_check_passed=t2_out.result.numeric_check_passed,
-                schema_check_passed=t2_out.result.schema_check_passed,
-                evidence_anchored=t2_out.result.evidence_anchored,
-                latency_ms=t2_out.result.latency_ms,
-                tokens_used=t2_out.result.tokens_used,
-                reason_codes=list(t2_out.result.reason_codes),
-                rationale=t2_out.result.rationale,
+        existing_t2 = (
+            db.execute(
+                select(VerificationResultRecord)
+                .where(
+                    VerificationResultRecord.org_id == org_id,
+                    VerificationResultRecord.workflow_execution_id == execution.id,
+                    VerificationResultRecord.claim_id == trigger_claim_id,
+                    VerificationResultRecord.tier == "tier_2",
+                )
+                .order_by(VerificationResultRecord.created_at.desc())
             )
+            .scalars()
+            .first()
         )
-        step_note = f"Tier 2 returned '{t2_status.value}' ({t2_out.result.rationale[:180]})."
+        if existing_t2 is not None and not any(
+            code.startswith("tier2_unavailable:") or code.startswith("tier2_skipped:")
+            for code in (existing_t2.reason_codes or [])
+        ):
+            t2_status = VerificationOutcome(existing_t2.status)
+            step_note = (
+                f"Reused Tier 2 verification from this run: '{t2_status.value}' "
+                f"({(existing_t2.rationale or '')[:160]})."
+            )
+            step_tokens = 0
+        else:
+            t2_out = tier2_verifier.verify_flagged_claim(
+                run_id=execution.id,
+                claim_id=trigger_claim_id,
+                statement=repaired_statement,
+                numeric_values=repaired_nums,
+                evidence_ids=repaired_ev_ids,
+                evidence_map=evidence_text_map,
+                producer_model=settings.llm_default_model,
+                verifier_model=settings.llm_verifier_model,
+                mode=mode,
+                seed=seed,
+                budget=budget,
+            )
+            t2_status = t2_out.result.status
+            step_tokens = t2_out.result.tokens_used
+            total_tokens += step_tokens
+            db.add(
+                VerificationResultRecord(
+                    org_id=org_id,
+                    workflow_execution_id=execution.id,
+                    claim_id=trigger_claim_id,
+                    tier=t2_out.result.tier.value,
+                    status=t2_out.result.status.value,
+                    verifier_model=t2_out.result.verifier_model,
+                    numeric_check_passed=t2_out.result.numeric_check_passed,
+                    schema_check_passed=t2_out.result.schema_check_passed,
+                    evidence_anchored=t2_out.result.evidence_anchored,
+                    latency_ms=t2_out.result.latency_ms,
+                    tokens_used=t2_out.result.tokens_used,
+                    reason_codes=list(t2_out.result.reason_codes),
+                    rationale=t2_out.result.rationale,
+                )
+            )
+            step_note = f"Tier 2 returned '{t2_status.value}' ({t2_out.result.rationale[:180]})."
         timeline.append(
             _record_step(
                 db=db,
@@ -297,7 +346,7 @@ def run_fix_ladder(
                 rerun_order=affected_roles,
                 detail_note=step_note,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
-                tokens_used=t2_out.result.tokens_used,
+                tokens_used=step_tokens,
             )
         )
         if (
@@ -368,7 +417,10 @@ def run_fix_ladder(
     # Step 3: Repair claim & surgically rerun ONLY affected downstream steps
     if not verified_after_fix and not has_conflict and _within_budget():
         t0 = time.perf_counter()
-        if target_claim is not None:
+        if target_claim is not None and primary.kind not in {
+            "input_misunderstanding",
+            "plan_misalignment",
+        }:
             target_claim.statement = repaired_statement
             if grounded_snippet is not None:
                 from app.security.claim_extractor import extract_numbers
@@ -387,24 +439,42 @@ def run_fix_ladder(
             f"Patched root claim and surgically reran {len(affected_roles)} affected step(s) "
             f"in topological order; preserved {len(preserved_roles)} unaffected step(s)."
         )
-        timeline.append(
-            _record_step(
-                db=db,
-                org_id=org_id,
-                execution_id=execution.id,
-                user_id=user_id,
-                actor_role=actor_role,
-                trigger_claim_id=trigger_claim_id,
-                step_num=3,
-                action_type="repair_and_rerun",
-                status="applied",
-                affected_nodes=affected_roles,
-                preserved_nodes=preserved_roles,
-                rerun_order=affected_roles,
-                detail_note=note,
-                latency_ms=(time.perf_counter() - t0) * 1000.0,
-                tokens_used=0,
+        for rerun_role in affected_roles:
+            _emit(
+                "rerun_step",
+                {
+                    "agent_role": rerun_role,
+                    "affected_agents": affected_roles,
+                    "preserved_agents": preserved_roles,
+                },
             )
+        step3_entry = _record_step(
+            db=db,
+            org_id=org_id,
+            execution_id=execution.id,
+            user_id=user_id,
+            actor_role=actor_role,
+            trigger_claim_id=trigger_claim_id,
+            step_num=3,
+            action_type="repair_and_rerun",
+            status="applied",
+            affected_nodes=affected_roles,
+            preserved_nodes=preserved_roles,
+            rerun_order=affected_roles,
+            detail_note=note,
+            latency_ms=(time.perf_counter() - t0) * 1000.0,
+            tokens_used=0,
+        )
+        timeline.append(step3_entry)
+        _emit(
+            "fix_attempt",
+            {
+                "step": 3,
+                "action_type": "repair_and_rerun",
+                "status": "applied",
+                "agent_role": affected_roles[0],
+                "note": note[:220],
+            },
         )
 
     # Step 4: Re-instruct Planner/Agent when cause is input misunderstanding or plan misalignment
@@ -554,6 +624,17 @@ def run_fix_ladder(
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
                 tokens_used=0,
             )
+        )
+        _emit(
+            "reverified",
+            {
+                "verified": verified_after_fix,
+                "final_status": "fixed_and_verified" if verified_after_fix else "provisional",
+                "agent_role": primary.origin_agent,
+                "before_text": before_text[:240],
+                "after_text": repaired_text[:240],
+                "note": reverify_note[:220],
+            },
         )
 
     # Step 7: Last resort — Provisional + Human Review Queue

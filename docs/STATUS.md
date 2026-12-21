@@ -1,11 +1,11 @@
 # AgentGuard Project Status
 
-Last updated: **Full Cleanup, Honesty Fixes, Single-Key Gemini & Docs Sync**
+Last updated: **Phase 14 — Agent Ring Live View, Design System Refresh, Profile, Lab-Only Past Runs & Direct Ask AI**
 
 ## Current Architecture Snapshot
 
-- **5 Customer views:** `New Task` (`/workspace`), `Past Runs` (`/my-runs`), `Issues & Fixes` (`/incidents`), `Ask AI` (`/ask`), `Limits & Stats` (`/usage`).
-- **4 Lab/Admin views:** `Live Demo` (`/`), `Claim Map` (`/provenance-dag`), `Security Log` (`/audit-logs`), `Safety Limits` (`/settings`).
+- **5 Customer views:** `New Task` (`/workspace`), `Past Runs` (`/my-runs` + `/my-runs/:executionId`), `Issues & Fixes` (`/incidents`), `Ask AI` (`/ask`), `Profile` (`/profile`; `/usage` redirects to `/profile`).
+- **5 Lab/Admin views:** `Live Demo` (`/`), `Past Runs` (`/lab-runs`, lab-only), `Claim Map` (`/provenance-dag`), `Security Log` (`/audit-logs`), `Safety Limits` (`/settings`).
 - **Removed features & files (per explicit user requests):**
   - Intentional fault injection removed across UI, API, services, scripts, and tests (`AdversarialTestingPage.tsx`, `api/adversarial.py`, `services/adversarial_runner.py`, `services/fault_injector.py`, `scripts/*`, `tests/test_phase4.py`, opt-in test-run toggles).
   - **Fact Checks** page removed (`VerificationCenterPage.tsx`, `/verification` route, sidebar entry, unused client helpers). Human approval now lives directly on each run's output page (`/my-runs/:executionId`).
@@ -31,16 +31,21 @@ Last updated: **Full Cleanup, Honesty Fixes, Single-Key Gemini & Docs Sync**
 | Cascade delete from **Past Runs** (audit log preserved) | **DONE** | `delete_customer_run` in `api/customer.py` |
 | Lazy backend imports + fast SSE shutdown (`7.53 s` -> `2.78 s` cold import) | **DONE** | `file_ingestion.py`, `ssrf_guard.py`, `orchestrator.py`, `main.py`, `api/executions.py` |
 | Bounded 7-step Fix Ladder + DAG-grounded Incident Reports | **DONE** *(Step 5 note below)* | `fix_ladder.py` Step 5 honestly records `queued` for Step 6 verification instead of claiming an extra LLM call ran |
-| `Ask AI` deterministic grounded chat + confirmation-gated actions | **DONE** | `chat_tools.py`, `chat_service.py`, `api/chat.py`, `tests/test_phase11_part_c.py` |
-| Route-level frontend code-splitting (`React.lazy` + `Suspense`) | **DONE** | `frontend/src/App.tsx` |
+| `Ask AI` direct Gemini LLM (`LIVE`) + internal AgentGuard KB + recent org runs + safe deterministic fallback (`MOCK`) | **DONE** | `agentguard_kb.py`, `chat_service.py`, `api/chat.py`, `tests/test_phase11_part_c.py` |
+| Latency optimization (background `local_files_only` Tier 1 warmup, batched DB flushes, same-run Tier 2 cache, `Source N` & verb-`report` false-trigger fixes) | **DONE** | `tier1_verifier.py`, `main.py`, `customer_runner.py`, `fix_ladder.py`, `claim_extractor.py`, `planner_router.py` |
+| Dedicated Lab-only `Past Runs` (`/lab-runs`) + Live Demo persistence + `DELETE` option | **DONE** | `api/executions.py` (`?lab_only=true`, `DELETE`), `api/telemetry.py`, `LabRunsPage.tsx`, `tests/test_phase8.py` |
+| `Profile` page (`/profile`) replacing `Limits & Stats`, live honest `Agent Health` + `Sync Scores` | **DONE** | `ProfilePage.tsx`, `OverviewPage.tsx`, `api/telemetry.py` (`recalculate-health`) |
+| **Phase 14: Agent Ring Live View + Design System Refresh** (SVG + exact `framer-motion`, 7-step strip, 13 states, Linear/Star/Mesh packet interception through center core, real backend events, customer SSE token auth, plain-text XSS safety, reduced motion, tab-hidden pause, replay slider, slow-mo, guided tour, `vitest` suite) | **DONE** | `docs/PLAN_UI.md`, `components/agentRing/*`, `index.css`, `tests/test_phase14_events.py`, `agentRing.test.tsx` |
+| Route-level frontend code-splitting (`React.lazy` + `Suspense`) | **DONE** | `frontend/src/App.tsx` (`vendor-react`, `vendor-supabase`, `vendor-motion`) |
 | 3 old interrupted Supabase rows (`669b1890`, `a04e8c67`, `a808d6f4`) | **REMOVED** | `669b1890` & `a04e8c67` cascade-deleted; `a808d6f4` was already absent (`0` remaining); `audit_logs` & `injected_faults` table untouched |
-| No git commits / pushes (explicit user override) | **HONORED** | Zero commits made |
+| Responsive browser check (`1440px` / `768px` / `390px`) | **BLOCKED (env)** | Chrome remote debugging (`DevToolsActivePort`) not enabled on host; inspect visually in your open browser |
+| Local git commit (`phase14-agent-ring-ui`, no push) | **DONE** | Committed locally after verifying `.env` ignored & zero secret patterns staged |
 
 ## Open / Honest Limitations
 
 - **`pip-audit` live PyPI check:** requires internet access to `pypi.org`; `torch +cpu` wheel is skipped on PyPI.
 - **Single-key Gemini independence:** when `ALLOW_SAME_PROVIDER_VERIFIER=true`, producer and verifier share the Gemini provider (disclosed on every Tier 2 check and on **Safety Limits**).
-- **Tier 1 CPU latency:** ~`100–350 ms`/claim warm (above the original `50 ms` target), plus cold HuggingFace load warmup.
-- **Ask AI chat synthesis:** deterministic keyword retrieval only (no LLM synthesis even in `LIVE` mode).
+- **Tier 1 CPU latency:** ~`200–464 ms`/claim warm (above the original `50 ms` target); cold load reduced to `~26.4 s` with `local_files_only=True` and moved to a background startup warmup thread.
+- **Full `mypy` run:** previously timed out on heavy PyTorch/Pydantic Windows checks when run alongside tests; `ruff`, `bandit`, `pytest`, `vitest`, `eslint`, and `tsc -b && vite build` all pass cleanly.
 - **Supabase DB password rotation:** recommended before sharing/demoing publicly (a fragment appeared in an earlier pasted traceback).
 - **`gitleaks` CLI / GitHub Actions:** configured in `.pre-commit-config.yaml` and `.github/workflows/ci.yml`; not executed locally (no commits yet).

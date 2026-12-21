@@ -1,6 +1,11 @@
-import { Activity, CheckCircle2, Clock, Lock, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
-import { fetchAdminShowcase, fetchOrgOverview, getApiBaseUrl } from "../api/client";
+import { Activity, CheckCircle2, Clock, Lock, RefreshCw, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  fetchAdminShowcase,
+  fetchOrgOverview,
+  getApiBaseUrl,
+  recalculateAgentHealth,
+} from "../api/client";
 import { SplitScreenDemo } from "../components/SplitScreenDemo";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
@@ -25,8 +30,9 @@ export function OverviewPage({ health }: OverviewPageProps) {
   const auth = useAuth();
   const [overview, setOverview] = useState<OrgOverviewResponse | null>(null);
   const [showcase, setShowcase] = useState<ShowcaseReplayItem[]>([]);
+  const [syncingHealth, setSyncingHealth] = useState(false);
 
-  useEffect(() => {
+  const loadOverview = useCallback(() => {
     if (!auth.accessToken || !auth.selectedOrg) {
       setOverview(null);
       setShowcase([]);
@@ -39,6 +45,32 @@ export function OverviewPage({ health }: OverviewPageProps) {
       .then((items) => setShowcase(items))
       .catch(() => setShowcase([]));
   }, [auth.accessToken, auth.selectedOrg]);
+
+  useEffect(() => {
+    loadOverview();
+  }, [loadOverview]);
+
+  const handleRecalculateHealth = async () => {
+    if (!auth.accessToken || !auth.selectedOrg) return;
+    setSyncingHealth(true);
+    try {
+      const updated = await recalculateAgentHealth(auth.accessToken, auth.selectedOrg.org_id);
+      setOverview((prev) => (prev ? { ...prev, agents: updated } : prev));
+    } finally {
+      setSyncingHealth(false);
+    }
+  };
+
+  const canRecalculate =
+    auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst";
+
+  const TOTAL_LABELS: Record<string, string> = {
+    workflows: "Workflows",
+    executions: "Executions",
+    claims: "Claims",
+    recoveries: "Recoveries",
+    flagged_verifications: "Flagged Checks",
+  };
 
   if (health.status === "loading") {
     return <LoadingState label="Contacting AgentGuard backend /health endpoint..." />;
@@ -65,12 +97,12 @@ export function OverviewPage({ health }: OverviewPageProps) {
   return (
     <div className="space-y-6">
       {/* Signature split-screen live demo right up front for judges */}
-      <SplitScreenDemo defaultMode={info.mode} />
+      <SplitScreenDemo defaultMode={info.mode} localOnlyMode={info.local_only_mode} />
 
       {/* Real backend health banner */}
       <section
         aria-label="Live backend status"
-        className="rounded-2xl border border-border-subtle bg-navy-900 p-6 shadow-lg"
+        className="ag-glass rounded-2xl p-6"
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
@@ -157,39 +189,106 @@ export function OverviewPage({ health }: OverviewPageProps) {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               {Object.entries(overview.totals).map(([k, v]) => (
                 <div key={k} className="rounded-xl border border-border-subtle bg-navy-850 p-3">
-                  <div className="truncate text-[10px] text-slate-400 uppercase">
-                    {k.replace("_", " ")}
+                  <div className="text-[10px] leading-tight text-slate-400 uppercase">
+                    {TOTAL_LABELS[k] ?? k.replaceAll("_", " ")}
                   </div>
                   <div className="mt-1 font-mono text-xl font-bold text-white">{v}</div>
                 </div>
               ))}
             </div>
-            <h4 className="pt-2 text-xs font-semibold text-slate-400 uppercase">Agent Health</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <div>
+                <h4 className="text-xs font-semibold text-slate-200 uppercase">Agent Health</h4>
+                <p className="text-[11px] text-slate-400">
+                  Live Beta-Laplace trust from real stored claims · Quarantined if &lt; 0.45, ≥ 2
+                  rejected, or prompt injection.
+                </p>
+              </div>
+              {canRecalculate ? (
+                <button
+                  type="button"
+                  disabled={syncingHealth}
+                  onClick={() => void handleRecalculateHealth()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 text-[11px] font-medium text-teal-200 hover:border-teal-accent/50 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${syncingHealth ? "animate-spin" : ""}`}
+                    aria-hidden="true"
+                  />
+                  {syncingHealth ? "Syncing..." : "Sync Scores"}
+                </button>
+              ) : null}
+            </div>
             {overview.agents.length === 0 ? (
               <p className="text-xs text-slate-500">No agent trust records stored yet.</p>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {overview.agents.map((ag) => (
-                  <div
-                    key={ag.name}
-                    className={`rounded-lg border p-3 text-xs ${
-                      ag.quarantined
-                        ? "border-status-quarantined/50 bg-status-quarantined/10"
-                        : "border-border-subtle bg-navy-950"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-white uppercase">{ag.name}</span>
-                      <span
-                        className={`font-mono ${
-                          ag.quarantined ? "text-orange-300" : "text-emerald-300"
-                        }`}
-                      >
-                        {ag.trust_score.toFixed(2)} {ag.quarantined ? "· QUARANTINED" : "· OK"}
-                      </span>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {overview.agents.map((ag) => {
+                  const pct = Math.round(Math.max(0, Math.min(1, ag.trust_score)) * 100);
+                  const healthy = !ag.quarantined && ag.trust_score >= 0.7;
+                  const statusLabel = ag.quarantined
+                    ? "QUARANTINED"
+                    : healthy
+                      ? "HEALTHY"
+                      : "WATCH";
+                  const barColor = ag.quarantined
+                    ? "bg-orange-400"
+                    : healthy
+                      ? "bg-emerald-400"
+                      : "bg-sky-400";
+                  const badgeColor = ag.quarantined
+                    ? "border-status-quarantined/50 bg-status-quarantined/15 text-orange-200"
+                    : healthy
+                      ? "border-status-healed/40 bg-status-healed/15 text-emerald-200"
+                      : "border-sky-400/40 bg-sky-500/15 text-sky-200";
+                  const verified = ag.verified_count ?? 0;
+                  const review = ag.needs_review_count ?? 0;
+                  const rejected = ag.rejected_count ?? 0;
+                  const total = ag.total_claims ?? verified + review + rejected;
+                  return (
+                    <div
+                      key={ag.name}
+                      className={`rounded-xl border p-3.5 text-xs ${
+                        ag.quarantined
+                          ? "border-status-quarantined/45 bg-status-quarantined/5"
+                          : "border-border-subtle bg-navy-950"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-sm font-bold text-white uppercase">
+                          {ag.name}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${badgeColor}`}
+                        >
+                          {ag.trust_score.toFixed(2)} · {statusLabel}
+                        </span>
+                      </div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-navy-850">
+                        <div className={`h-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="text-emerald-300">✓ {verified} verified</span>
+                        <span className="text-slate-500">·</span>
+                        <span className="text-orange-300">? {review} review</span>
+                        <span className="text-slate-500">·</span>
+                        <span className={rejected > 0 ? "text-red-300" : "text-slate-400"}>
+                          ✗ {rejected} rejected
+                        </span>
+                        {total > 0 ? (
+                          <span className="ml-auto font-mono text-[10px] text-slate-400">
+                            {Math.round((verified / total) * 100)}% pass
+                          </span>
+                        ) : null}
+                      </div>
+                      {ag.quarantine_reason ? (
+                        <p className="mt-1.5 text-[11px] text-orange-200/90">
+                          Reason: {ag.quarantine_reason}
+                        </p>
+                      ) : null}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

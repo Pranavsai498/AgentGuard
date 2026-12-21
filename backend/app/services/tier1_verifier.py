@@ -72,8 +72,17 @@ class Tier1MlModels:
                 try:
                     from sentence_transformers import CrossEncoder, SentenceTransformer
 
-                    self._embedder = SentenceTransformer(EMBEDDING_MODEL_NAME, device="cpu")
-                    self._nli = CrossEncoder(NLI_MODEL_NAME, device="cpu")
+                    try:
+                        # Load from local HuggingFace cache first to skip network metadata checks.
+                        self._embedder = SentenceTransformer(
+                            EMBEDDING_MODEL_NAME, device="cpu", local_files_only=True
+                        )
+                        self._nli = CrossEncoder(
+                            NLI_MODEL_NAME, device="cpu", local_files_only=True
+                        )
+                    except Exception:
+                        self._embedder = SentenceTransformer(EMBEDDING_MODEL_NAME, device="cpu")
+                        self._nli = CrossEncoder(NLI_MODEL_NAME, device="cpu")
                     self._available = True
                     logger.info(
                         "Loaded Tier 1 CPU models",
@@ -271,6 +280,10 @@ class Tier1Verifier:
 
     def __init__(self, *, ml_models: Tier1MlModels | None = None) -> None:
         self._ml = ml_models if ml_models is not None else Tier1MlModels(enabled=True)
+
+    def warmup(self) -> bool:
+        """Pre-load local MiniLM + DeBERTa CPU weights so the first run does not stall."""
+        return self._ml._ensure_loaded()
 
     def verify_claim(
         self,
