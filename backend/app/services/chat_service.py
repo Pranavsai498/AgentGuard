@@ -202,7 +202,7 @@ def _answer_with_direct_llm(
         + "\n"
         + wrap_untrusted_data_block("user_question", question)
     )
-    budget = RunBudgetTracker(token_budget=3000, time_limit_seconds=20.0)
+    budget = RunBudgetTracker(token_budget=16_000, time_limit_seconds=45.0)
     res = gateway.generate_structured(
         model=settings.llm_default_model,
         system_prompt=_CHAT_LLM_SYSTEM_PROMPT,

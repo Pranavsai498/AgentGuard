@@ -130,6 +130,5 @@ npm audit --audit-level=high
 - **Ask AI chat scope:** `chat_service.py` uses deterministic retrieval and keyword matching grounded strictly in stored org run data (no LLM synthesis even in `LIVE` mode), ensuring zero hallucinated citations.
 - **Fix Ladder Step 5:** `alternate_model` currently records the queued verifier model for Step 6 verification rather than making a separate duplicate LLM call.
 - **Supabase WAN latency:** remote PostgreSQL queries add ~`1 s` round-trip latency depending on region.
-- **Deployment files removed:** Dockerfiles / `docker-compose.yml` were removed per project preference; run locally with Python `.venv` and Node/Vite.
 
 See [SECURITY.md](SECURITY.md), [docs/SECURITY_REPORT.md](docs/SECURITY_REPORT.md), [docs/STATUS.md](docs/STATUS.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), and [docs/CUSTOMER_DEMO_SCRIPT.md](docs/CUSTOMER_DEMO_SCRIPT.md).

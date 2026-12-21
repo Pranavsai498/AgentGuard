@@ -1,33 +1,44 @@
 import {
+  Check,
   CheckCircle2,
+  Copy,
   FileUp,
   Globe,
+  Loader2,
   Plus,
   ShieldCheck,
   Sparkles,
   Trash2,
   TriangleAlert,
+  UserCheck,
+  X,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ApiClientError,
   createCustomerRun,
   fetchCustomerUrl,
-  fetchCustomerUsage,
+  getCustomerRunDetail,
+  reviewCustomerClaim,
   uploadCustomerFile,
 } from "../api/client";
+import { AgentRingLiveView } from "../components/agentRing/AgentRingLiveView";
+import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer";
+import type { RingTopology } from "../components/agentRing/ringTypes";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
 import type {
-  CustomerQuotaResponse,
   CustomerRunDetailResponse,
+  RuntimeMode,
   UploadedFileResponse,
   UrlFetchResponse,
 } from "../types/api";
 
 interface MyWorkspacePageProps {
   onOpenAuth: () => void;
+  defaultMode?: RuntimeMode | null;
+  localOnlyMode?: boolean;
 }
 
 const EXAMPLE_TASKS = [
@@ -54,7 +65,11 @@ const EXAMPLE_TASKS = [
   },
 ];
 
-export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
+export function MyWorkspacePage({
+  onOpenAuth,
+  defaultMode = null,
+  localOnlyMode = false,
+}: MyWorkspacePageProps) {
   const auth = useAuth();
   const navigate = useNavigate();
 
@@ -67,26 +82,108 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
   const [fetchedSources, setFetchedSources] = useState<UrlFetchResponse[]>([]);
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFileResponse[]>([]);
 
-  const [quota, setQuota] = useState<CustomerQuotaResponse | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
+  const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewRevision, setReviewRevision] = useState(0);
+  const answerRef = useRef<HTMLElement | null>(null);
+  const ringRef = useRef<HTMLDivElement | null>(null);
   const [latestRun, setLatestRun] = useState<CustomerRunDetailResponse | null>(null);
+  const ringEvents = useMemo(
+    () => (latestRun ? buildEventsFromCustomerRun(latestRun) : []),
+    [latestRun],
+  );
+  const ringTopology: RingTopology =
+    latestRun?.topology === "star" || latestRun?.topology === "mesh"
+      ? latestRun.topology
+      : "linear";
+  const ringRoles = useMemo(
+    () => (latestRun && latestRun.steps.length > 0 ? latestRun.steps.map((s) => s.agent_role) : undefined),
+    [latestRun],
+  );
 
-  const loadQuota = useCallback(async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
+  const handleReviewGroup = async (claimIds: string[], decision: "verified" | "rejected") => {
+    if (!auth.accessToken || !auth.selectedOrg || !latestRun || claimIds.length === 0) return;
+    setReviewingClaimId(claimIds[0]);
+    setReviewError(null);
     try {
-      const q = await fetchCustomerUsage(auth.accessToken, auth.selectedOrg.org_id);
-      setQuota(q);
-    } catch {
-      // Usage page surfaces quota errors cleanly.
+      for (const cid of claimIds) {
+        await reviewCustomerClaim(
+          auth.accessToken,
+          auth.selectedOrg.org_id,
+          latestRun.execution_id,
+          cid,
+          decision,
+        );
+      }
+      const updated = await getCustomerRunDetail(
+        auth.accessToken,
+        auth.selectedOrg.org_id,
+        latestRun.execution_id,
+      );
+      setLatestRun(updated);
+      setReviewRevision((prev) => prev + 1);
+      window.setTimeout(() => {
+        ringRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 120);
+    } catch (err: unknown) {
+      setReviewError(
+        err instanceof ApiClientError ? err.message : "Could not save your review decision.",
+      );
+    } finally {
+      setReviewingClaimId(null);
     }
-  }, [auth.accessToken, auth.selectedOrg]);
+  };
 
-  useEffect(() => {
-    void loadQuota();
-  }, [loadQuota]);
+  const pendingApprovalGroups = useMemo(() => {
+    if (!latestRun) return [];
+    const isTrivialStub = (text: string): boolean => {
+      const clean = text.replace(/\s+/g, " ").trim();
+      if (clean.length < 12) return true;
+      return /^[A-Za-z0-9\s/()&-]+:\s*(?:\d+[.)]?)?$/.test(clean);
+    };
+    const normalizeKey = (text: string): string =>
+      text
+        .toLowerCase()
+        .replace(/["'`]/g, "")
+        .replace(/^[-*•\d.)\s]+/, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    const groups = new Map<
+      string,
+      { representative: CustomerRunDetailResponse["claims"][number]; claimIds: string[] }
+    >();
+    for (const cl of latestRun.claims) {
+      if (
+        !["needs_review", "insufficient_evidence", "pending"].includes(cl.verification_status) ||
+        isTrivialStub(cl.statement)
+      ) {
+        continue;
+      }
+      const k = normalizeKey(cl.statement);
+      const existing = groups.get(k);
+      if (existing) {
+        existing.claimIds.push(cl.id);
+      } else {
+        groups.set(k, { representative: cl, claimIds: [cl.id] });
+      }
+    }
+    return Array.from(groups.values());
+  }, [latestRun]);
+
+  const latestVerifByClaim = useMemo(() => {
+    const map = new Map<string, CustomerRunDetailResponse["verifications"][number]>();
+    if (!latestRun) return map;
+    for (const v of latestRun.verifications) {
+      map.set(v.claim_id, v);
+    }
+    return map;
+  }, [latestRun]);
 
   if (!auth.configured) {
     return (
@@ -204,44 +301,25 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
         uploaded_files: uploadedFiles,
       });
       setLatestRun(run);
+      setReviewRevision(0);
+      setReviewError(null);
+      window.setTimeout(() => {
+        answerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 120);
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Failed to start run.");
     } finally {
-      void loadQuota();
       setSubmitting(false);
     }
   };
 
   return (
     <div className="space-y-6">
-      {quota ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-navy-900 px-4 py-3 text-xs text-slate-300">
+      {auth.selectedOrg ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-navy-900 px-4 py-2.5 text-xs text-slate-300">
           <span>
             Workspace: <strong className="text-white">{auth.selectedOrg.org_name}</strong>
           </span>
-          <div className="flex flex-wrap items-center gap-4">
-            <span>
-              {quota.runs_unlimited || quota.runs_per_day >= 1_000_000 ? (
-                <>
-                  Runs today: <strong className="text-teal-300">{quota.runs_used_today}</strong> ·{" "}
-                  <strong className="text-emerald-300">Unlimited</strong>
-                </>
-              ) : (
-                <>
-                  Runs left today:{" "}
-                  <strong className="text-teal-300">
-                    {quota.runs_remaining_today}/{quota.runs_per_day}
-                  </strong>
-                </>
-              )}
-            </span>
-            <span>
-              Max upload: <strong className="text-white">{(quota.max_file_bytes / 1048576).toFixed(1)} MB</strong>
-            </span>
-            <span>
-              Tokens/run cap: <strong className="text-white">{quota.tokens_per_run.toLocaleString()}</strong>
-            </span>
-          </div>
         </div>
       ) : null}
 
@@ -303,7 +381,7 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
             rows={4}
             required
             minLength={5}
-            maxLength={4000}
+            maxLength={16000}
             value={taskText}
             onChange={(e) => setTaskText(e.target.value)}
             placeholder="Describe your task clearly..."
@@ -436,24 +514,112 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
-          <span className="text-xs text-slate-400">
-            {protectionLevel === "strict"
-              ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
-              : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
-          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <span className="block text-xs text-slate-400">
+              {protectionLevel === "strict"
+                ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
+                : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
+            </span>
+            {error ? <p className="text-xs font-medium text-red-300">{error}</p> : null}
+          </div>
           <button
             type="submit"
             disabled={submitting || taskText.trim().length < 5}
-            className="rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
           >
-            {submitting ? "Running & verifying..." : "Start Run"}
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                Running &amp; verifying...
+              </>
+            ) : (
+              "Start Run"
+            )}
           </button>
         </div>
       </form>
 
+      {submitting ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-3 rounded-xl border border-sky-400/40 bg-sky-500/10 px-4 py-3 text-xs text-sky-100"
+        >
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-300" aria-hidden="true" />
+          <span>
+            Your AI team is running and AgentGuard is verifying claims against your sources. Complex
+            LIVE tasks can take 30–120 seconds — stay on this page to see the ring replay and final
+            answer below.
+          </span>
+        </div>
+      ) : null}
+
+      {/* Shared AgentGuard Ring right on Customer New Task (idle walkthrough or live run result) */}
+      <div ref={ringRef}>
+        <AgentRingLiveView
+          key={latestRun ? `${latestRun.execution_id}-${reviewRevision}` : "idle"}
+          events={ringEvents}
+          topology={ringTopology}
+          roles={ringRoles}
+          mode={latestRun ? (latestRun.mode === "LIVE" ? "LIVE" : "MOCK") : defaultMode}
+          localOnlyMode={localOnlyMode}
+          isCustomerRole={true}
+          autoPlay={Boolean(latestRun)}
+          title="AgentGuard Ring · Customer View"
+        />
+      </div>
+
+      {/* Final Answer anchored clearly at the bottom of the page */}
       {latestRun ? (
-        <div className="rounded-2xl border border-border-subtle bg-navy-900 p-6">
-          {latestRun.protection_status === "clean" ? (
+        <section
+          id="final-answer"
+          ref={answerRef}
+          aria-label="Final Answer"
+          className="ag-glass space-y-4 rounded-2xl border border-teal-accent/35 p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-base font-bold text-white">Final Answer</h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+                {latestRun.claims_verified}/{latestRun.claims_total} claims verified
+              </span>
+              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+                {latestRun.latency_ms >= 1000
+                  ? `${(latestRun.latency_ms / 1000).toFixed(1)} s`
+                  : `${latestRun.latency_ms.toFixed(0)} ms`}
+              </span>
+              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+                {latestRun.tokens_used.toLocaleString()} tok
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(latestRun.answer_text);
+                    setCopiedAnswer(true);
+                    window.setTimeout(() => setCopiedAnswer(false), 1800);
+                  } catch {
+                    // Clipboard may be restricted in headless contexts.
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 font-medium text-slate-200 hover:border-teal-accent/50"
+              >
+                {copiedAnswer ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {["clean", "verified", "fixed_and_verified"].includes(latestRun.protection_status) ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-healed/30 bg-status-healed/10 px-4 py-3">
               <div className="flex items-center gap-2.5 text-sm text-emerald-200">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
@@ -467,7 +633,7 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
                 onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
                 className="text-xs font-semibold text-teal-300 hover:underline"
               >
-                View details
+                View full details
               </button>
             </div>
           ) : (
@@ -475,22 +641,97 @@ export function MyWorkspacePage({ onOpenAuth }: MyWorkspacePageProps) {
               <div className="flex items-center gap-2.5 text-sm text-orange-200">
                 <TriangleAlert className="h-5 w-5 shrink-0 text-orange-400" aria-hidden="true" />
                 <span>
-                  {latestRun.claims_flagged} claim(s) flagged during verification against your sources.
+                  {pendingApprovalGroups.length > 0
+                    ? `${pendingApprovalGroups.length} item(s) need your approval right below before treating this output as verified.`
+                    : `${latestRun.claims_flagged} claim(s) flagged during verification — inspect before relying on this output.`}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
-                className="text-xs font-semibold text-orange-300 hover:underline"
+                className="text-xs font-medium text-slate-300 hover:text-teal-300 hover:underline"
               >
-                Inspect run
+                Open in Past Runs
               </button>
             </div>
           )}
-          <div className="mt-4 whitespace-pre-wrap rounded-xl border border-border-subtle bg-navy-950 p-4 text-sm text-slate-100">
+
+          {reviewError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200"
+            >
+              {reviewError}
+            </div>
+          ) : null}
+
+          {pendingApprovalGroups.length > 0 ? (
+            <div className="rounded-xl border border-status-quarantined/45 bg-navy-950/90 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <UserCheck className="h-4.5 w-4.5 text-orange-400" aria-hidden="true" />
+                  Human Approval Needed ({pendingApprovalGroups.length})
+                </div>
+                <span className="text-[11px] text-orange-200/80">
+                  Approve or reject here — the AgentGuard Ring replays automatically after saving.
+                </span>
+              </div>
+              <div className="mt-3 space-y-2.5">
+                {pendingApprovalGroups.map(({ representative: cl, claimIds }) => {
+                  const latestV = latestVerifByClaim.get(cl.id);
+                  const busy = reviewingClaimId === claimIds[0];
+                  return (
+                    <div
+                      key={cl.id}
+                      className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-navy-900 p-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                          <span>{cl.id.slice(0, 8)}</span>
+                          <span>·</span>
+                          <span>{cl.origin_agent}</span>
+                          {claimIds.length > 1 ? (
+                            <span className="rounded bg-navy-850 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              ×{claimIds.length} copies
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="whitespace-pre-wrap text-sm text-slate-100">{cl.statement}</p>
+                        {latestV ? (
+                          <p className="text-[11px] text-slate-400">{latestV.rationale}</p>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewGroup(claimIds, "verified")}
+                          className="inline-flex items-center gap-1 rounded-lg bg-status-healed/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-status-healed/30 disabled:opacity-60"
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          {busy ? "Saving..." : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewGroup(claimIds, "rejected")}
+                          className="inline-flex items-center gap-1 rounded-lg bg-status-tainted/20 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-status-tainted/30 disabled:opacity-60"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="whitespace-pre-wrap rounded-xl border border-teal-accent/25 bg-navy-950 p-5 text-sm leading-relaxed text-white">
             {latestRun.answer_text}
           </div>
-        </div>
+        </section>
       ) : null}
     </div>
   );

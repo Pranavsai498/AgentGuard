@@ -178,16 +178,19 @@
 
 .animate-radar-sweep {
   animation: radar-sweep 5.5s linear infinite;
+  transform-box: fill-box;
   transform-origin: center;
 }
 
 .animate-orbit-spin {
   animation: orbit-spin 3.8s linear infinite;
+  transform-box: fill-box;
   transform-origin: center;
 }
 
 .animate-ring-breathe {
   animation: ring-breathe 3.2s ease-in-out infinite;
+  transform-box: fill-box;
   transform-origin: center;
 }
 

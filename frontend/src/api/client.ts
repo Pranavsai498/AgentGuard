@@ -28,7 +28,7 @@ import type {
 
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
 const REQUEST_TIMEOUT_MS = 30_000;
-const LONG_REQUEST_TIMEOUT_MS = 120_000;
+const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL;
@@ -124,7 +124,7 @@ async function requestJson<T>(
     }
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new ApiClientError(
-        "Request timed out while waiting for the backend (first CPU ML warmup or remote Supabase queries can take longer). Please retry or check Past Runs to see if the run finished.",
+        "Request timed out after 5 minutes while waiting for the backend. Check Past Runs to see if the run finished.",
         null,
         "timeout",
         null,

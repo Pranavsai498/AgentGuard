@@ -52,7 +52,16 @@ function AppShell() {
       <SidebarLayout health={health} onOpenAuth={openAuth}>
         <Suspense fallback={<LoadingState label="Loading page..." />}>
           <Routes>
-            <Route path="/workspace" element={<MyWorkspacePage onOpenAuth={openAuth} />} />
+            <Route
+              path="/workspace"
+              element={
+                <MyWorkspacePage
+                  onOpenAuth={openAuth}
+                  defaultMode={health.data?.mode ?? null}
+                  localOnlyMode={Boolean(health.data?.local_only_mode)}
+                />
+              }
+            />
             <Route path="/my-runs" element={<MyRunsPage />} />
             <Route path="/my-runs/:executionId" element={<CustomerRunDetailPage />} />
             <Route path="/incidents" element={<IncidentReportsPage />} />

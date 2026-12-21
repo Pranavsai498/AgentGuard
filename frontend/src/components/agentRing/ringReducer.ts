@@ -13,6 +13,7 @@ import type {
 const DEFAULT_ROLES = ["research", "analysis", "verification", "report"] as const;
 
 export function formatRoleTitle(role: string): string {
+  if (role === "source_cross_check") return "Cross-Check";
   return role.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
@@ -655,6 +656,25 @@ export function buildEventsFromCustomerRun(run: CustomerRunDetailResponse): Ring
       before_text: inc.before_text,
       after_text: inc.after_text,
     });
+  }
+
+  // Replay human review approvals/rejections so the ring updates live after review.
+  for (const cl of run.claims) {
+    const humanReviews = (verifsByClaim.get(cl.id) ?? []).filter(
+      (v) => v.tier === "human_review",
+    );
+    const latestHuman = humanReviews[humanReviews.length - 1];
+    if (latestHuman) {
+      push("reverified", {
+        agent_role: cl.origin_agent,
+        verified: latestHuman.status === "verified",
+        before_text: cl.statement,
+        after_text:
+          latestHuman.status === "verified"
+            ? `${cl.statement} (Human approved)`
+            : `${cl.statement} (Human rejected)`,
+      });
+    }
   }
 
   const verdict: RingSummary["finalVerdict"] =

@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from app.models.entities import UsageQuota
 
 UNLIMITED_RUNS_THRESHOLD = 1_000_000
+UNLIMITED_TOKENS_PER_RUN = 10_000_000
+DEFAULT_MAX_FILE_BYTES = 52_428_800  # 50 MB practical safety ceiling
 
 
 class QuotaExceededError(RuntimeError):
@@ -29,10 +31,10 @@ def get_or_create_quota(db: Session, org_id: str) -> UsageQuota:
             org_id=org_id,
             usage_date=today,
             runs_per_day=UNLIMITED_RUNS_THRESHOLD,
-            tokens_per_run=12_000,
-            max_file_bytes=2_097_152,
-            max_url_fetches_per_day=20,
-            rate_limit_per_minute=20,
+            tokens_per_run=UNLIMITED_TOKENS_PER_RUN,
+            max_file_bytes=DEFAULT_MAX_FILE_BYTES,
+            max_url_fetches_per_day=UNLIMITED_RUNS_THRESHOLD,
+            rate_limit_per_minute=1_000,
             runs_used_today=0,
             url_fetches_used_today=0,
             tokens_used_total=0,
@@ -65,9 +67,12 @@ def consume_run_quota(db: Session, org_id: str) -> UsageQuota:
 
 
 def consume_url_fetch_quota(db: Session, org_id: str) -> UsageQuota:
-    """Increment daily URL fetch counter or raise QuotaExceededError."""
+    """Increment daily URL fetch counter (uncapped when threshold is unlimited)."""
     quota = get_or_create_quota(db, org_id)
-    if quota.url_fetches_used_today >= quota.max_url_fetches_per_day:
+    if (
+        quota.max_url_fetches_per_day < UNLIMITED_RUNS_THRESHOLD
+        and quota.url_fetches_used_today >= quota.max_url_fetches_per_day
+    ):
         raise QuotaExceededError(
             f"Daily URL fetch quota reached "
             f"({quota.url_fetches_used_today}/{quota.max_url_fetches_per_day})."

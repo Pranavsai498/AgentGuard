@@ -115,11 +115,11 @@ class CustomerRunCreateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    task_text: NormalizedStr = Field(min_length=5, max_length=4000)
+    task_text: NormalizedStr = Field(min_length=5, max_length=16_000)
     protection_level: Literal["standard", "strict"] = "standard"
-    sources: list[PastedSourceInput] = Field(default_factory=list, max_length=10)
-    fetched_sources: list[UrlFetchResponse] = Field(default_factory=list, max_length=5)
-    uploaded_files: list[UploadedFileResponse] = Field(default_factory=list, max_length=5)
+    sources: list[PastedSourceInput] = Field(default_factory=list, max_length=50)
+    fetched_sources: list[UrlFetchResponse] = Field(default_factory=list, max_length=50)
+    uploaded_files: list[UploadedFileResponse] = Field(default_factory=list, max_length=50)
     mode: RuntimeMode | None = None
     seed: int = Field(default=42, ge=0, le=2_147_483_647)
 
@@ -487,8 +487,8 @@ def start_customer_run(
             settings=settings,
             mode=run_mode,
             seed=body.seed,
-            token_budget=quota.tokens_per_run,
-            time_limit_seconds=settings.default_max_time_seconds,
+            token_budget=max(quota.tokens_per_run, 10_000_000),
+            time_limit_seconds=max(settings.default_max_time_seconds, 300),
             tier1_verifier=tier1,
             tier2_verifier=tier2,
             gateway=gateway,

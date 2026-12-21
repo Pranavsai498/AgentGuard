@@ -215,7 +215,7 @@ const AgentNodeView = memo(function AgentNodeView({
   const isMistake = agent.status === "mistake_detected";
   const isProvisional = agent.status === "provisional";
   const isCleanIdle = agent.status === "idle";
-  const nodeRadius = 38;
+  const nodeRadius = 42;
   const trustCircumference = 2 * Math.PI * (nodeRadius + 7);
   const trustDash = Math.max(0.05, Math.min(1, agent.trustScore)) * trustCircumference;
   const healProgress = isHealing ? Math.max(0.14, agent.fixStep / 7) : 0;
@@ -337,10 +337,10 @@ const AgentNodeView = memo(function AgentNodeView({
         y={-4}
         textAnchor="middle"
         fill="#f8fafc"
-        fontSize={12}
+        fontSize={agent.label.length > 10 ? 10.5 : 12}
         fontWeight={700}
       >
-        {agent.label.length > 11 ? `${agent.label.slice(0, 10)}…` : agent.label}
+        {agent.label.length > 13 ? `${agent.label.slice(0, 12)}…` : agent.label}
       </text>
       <text
         y={13}
@@ -353,7 +353,7 @@ const AgentNodeView = memo(function AgentNodeView({
       </text>
 
       {/* State micro-badge (color + symbol, not color alone) */}
-      <g transform="translate(27, -27)">
+      <g transform="translate(30, -30)">
         <circle r={10} fill="#0b1324" stroke={vis.stroke} strokeWidth={1.6} />
         <text
           y={4}
@@ -861,7 +861,9 @@ export function AgentRingLiveView({
                 {Math.round(ringState.trustMeter * 100)}%
               </text>
               <text y={23} textAnchor="middle" fill="#94a3b8" fontSize={9}>
-                {ringState.coreState.toUpperCase()}
+                {ringState.completed && ringState.coreState === "checking"
+                  ? "REVIEW"
+                  : ringState.coreState.toUpperCase()}
               </text>
             </g>
 
