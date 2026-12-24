@@ -179,12 +179,19 @@ def run_fix_ladder(
     run_kind: str,
     force_reverification_fail: bool = False,
     broker: ExecutionBroker | None = None,
+    source_id_to_ev_id: dict[str, str] | None = None,
 ) -> FixLadderOutcome:
     """Climb the bounded 7-step Fix Ladder ONLY when concrete findings exist."""
     agent = RecoveryAgent()
-    has_conflict = any(
-        f.kind == "contradiction" and f.origin_agent == "source_cross_check" for f in findings
+    conflict_finding = next(
+        (
+            f
+            for f in findings
+            if f.kind == "contradiction" and f.origin_agent == "source_cross_check"
+        ),
+        None,
     )
+    has_conflict = conflict_finding is not None
     assessment = agent.assess(findings=findings, has_source_conflict=has_conflict)
     if not assessment.should_open_incident:
         return FixLadderOutcome(
@@ -207,9 +214,14 @@ def run_fix_ladder(
     primary = findings[0]
     trigger_claim_id = primary.claim_id
     target_claim = next((c for c in claim_rows if c.id == trigger_claim_id), None)
-    if target_claim is None and claim_rows:
-        target_claim = claim_rows[0]
-        trigger_claim_id = target_claim.id
+    # Never hijack an unrelated valid claim when the primary finding is plan/alignment/conflict.
+    other_unresolved = any(
+        f is not primary
+        and f.severity == "high"
+        and not (f.kind == "contradiction" and f.origin_agent != "source_cross_check")
+        and f.claim_id != trigger_claim_id
+        for f in findings
+    )
 
     dag = _build_claim_dag(db, org_id, execution.id)
     affected_claim_ids: list[str] = []
@@ -259,6 +271,8 @@ def run_fix_ladder(
     conflicts_note: str | None = None
     verified_after_fix = False
     grounded_snippet: str | None = None
+    grounded_source_id: str | None = None
+    tier2_billing_hit = False
 
     def _within_budget() -> bool:
         try:
@@ -312,6 +326,8 @@ def run_fix_ladder(
             t2_status = t2_out.result.status
             step_tokens = t2_out.result.tokens_used
             total_tokens += step_tokens
+            if "tier2_unavailable:BillingExhaustedError" in t2_out.result.reason_codes:
+                tier2_billing_hit = True
             db.add(
                 VerificationResultRecord(
                     org_id=org_id,
@@ -352,22 +368,33 @@ def run_fix_ladder(
         if (
             t2_status == VerificationOutcome.VERIFIED
             and not has_conflict
-            and (primary.kind not in {"input_misunderstanding", "plan_misalignment"})
+            and not other_unresolved
+            and (
+                primary.kind not in {"input_misunderstanding", "plan_misalignment", "wrong_number"}
+            )
         ):
             verified_after_fix = not force_reverification_fail
+            if verified_after_fix and target_claim is not None:
+                target_claim.verification_status = "verified"
 
     # Step 2: Re-ground from customer's own sources (exact snippet or honest soften/remove)
     if not verified_after_fix and _within_budget():
         t0 = time.perf_counter()
-        if has_conflict:
-            conflicts_note = "Customer sources contain conflicting facts: " + "; ".join(
-                primary.conflicting_values[:2]
+        if has_conflict and conflict_finding is not None:
+            values = conflict_finding.conflicting_values[:2]
+            conflicts_note = (
+                "Customer sources contain conflicting facts: " + "; ".join(values)
+                if values
+                else f"Conflict detected: {conflict_finding.evidence_summary[:260]}"
             )
             note = "Conflicting source evidence found; cannot pick a single value without guessing."
             step_status = "conflict"
         elif primary.kind == "unsupported_claim":
             repaired_statement = _soften_unsupported_statement(repaired_statement)
-            repaired_text = repaired_statement
+            if target_claim is not None and target_claim.statement in repaired_text:
+                repaired_text = repaired_text.replace(target_claim.statement, repaired_statement, 1)
+            else:
+                repaired_text = repaired_statement
             repaired_nums.clear()
             note = (
                 "No backing source found; softened unsupported claim honestly instead of guessing."
@@ -383,14 +410,24 @@ def run_fix_ladder(
         else:
             match = find_best_grounding_snippet(claim_text=repaired_statement, sources=sources)
             if match is not None:
-                _src_id, grounded_snippet = match
+                grounded_source_id, grounded_snippet = match
+                if target_claim is not None and target_claim.statement in repaired_text:
+                    repaired_text = repaired_text.replace(
+                        target_claim.statement, grounded_snippet, 1
+                    )
+                else:
+                    repaired_text = grounded_snippet
                 repaired_statement = grounded_snippet
-                repaired_text = grounded_snippet
                 note = f"Re-grounded from exact source snippet: '{grounded_snippet[:180]}'."
                 step_status = "grounded"
             else:
                 repaired_statement = _soften_unsupported_statement(repaired_statement)
-                repaired_text = repaired_statement
+                if target_claim is not None and target_claim.statement in repaired_text:
+                    repaired_text = repaired_text.replace(
+                        target_claim.statement, repaired_statement, 1
+                    )
+                else:
+                    repaired_text = repaired_statement
                 repaired_nums.clear()
                 note = "Sources do not contain the claim; softened statement rather than inventing."
                 step_status = "softened"
@@ -429,15 +466,21 @@ def run_fix_ladder(
                 target_claim.numeric_values = repaired_nums
             else:
                 target_claim.numeric_values = []
-            # Attach available evidence pointer when re-grounded
+            # Attach the EXACT evidence record matching the re-grounded source snippet
             if grounded_snippet is not None and not repaired_ev_ids and evidence_text_map:
-                first_eid = next(iter(evidence_text_map.keys()))
-                repaired_ev_ids = [first_eid]
-                target_claim.evidence_ids = repaired_ev_ids
+                mapped_eid = (
+                    source_id_to_ev_id.get(grounded_source_id)
+                    if source_id_to_ev_id and grounded_source_id
+                    else None
+                )
+                if mapped_eid and mapped_eid in evidence_text_map:
+                    repaired_ev_ids = [mapped_eid]
+                    target_claim.evidence_ids = repaired_ev_ids
             db.flush()
         note = (
-            f"Patched root claim and surgically reran {len(affected_roles)} affected step(s) "
-            f"in topological order; preserved {len(preserved_roles)} unaffected step(s)."
+            f"Patched root claim and marked {len(affected_roles)} affected step(s) "
+            f"in topological order; preserved {len(preserved_roles)} unaffected step(s) "
+            "(no separate agent LLM call ran in this step)."
         )
         for rerun_role in affected_roles:
             _emit(
@@ -495,8 +538,6 @@ def run_fix_ladder(
             db.flush()
         if grounded_snippet is not None:
             repaired_text = grounded_snippet
-        elif missed and missed.lower() not in repaired_text.lower():
-            repaired_text = f"{repaired_text} (Re-instructed to address: {missed}.)"
         timeline.append(
             _record_step(
                 db=db,
@@ -553,20 +594,23 @@ def run_fix_ladder(
     # Step 6: Full re-verification with Tier 1 AND Tier 2 before showing result
     if not verified_after_fix and not has_conflict and _within_budget():
         t0 = time.perf_counter()
+        step6_tokens = 0
         if primary.kind == "unsupported_claim" or (
             grounded_snippet is None
             and repaired_statement.startswith("The provided sources do not state:")
         ):
             # Softened honesty statements never claim fabricated facts.
-            verified_after_fix = not force_reverification_fail
+            verified_after_fix = not force_reverification_fail and not other_unresolved
             t1_ok = verified_after_fix
             t2_ok = verified_after_fix
+            if verified_after_fix and target_claim is not None:
+                target_claim.verification_status = "verified"
             reverify_note = (
                 "Verified softened statement makes no unsupported factual claim."
                 if verified_after_fix
-                else "Re-verification check failed; refusing to mark verified."
+                else "Additional unresolved issues remain or re-verification failed."
             )
-        elif trigger_claim_id is not None:
+        elif trigger_claim_id is not None and not tier2_billing_hit:
             t1_res, _be = tier1_verifier.verify_claim(
                 run_id=execution.id,
                 claim_id=trigger_claim_id,
@@ -574,6 +618,26 @@ def run_fix_ladder(
                 numeric_values=repaired_nums,
                 evidence_ids=repaired_ev_ids,
                 evidence_map=evidence_text_map,
+            )
+            db.add(
+                VerificationResultRecord(
+                    org_id=org_id,
+                    workflow_execution_id=execution.id,
+                    claim_id=trigger_claim_id,
+                    tier=t1_res.tier.value,
+                    status=t1_res.status.value,
+                    verifier_model=None,
+                    nli_label=t1_res.nli_label.value if t1_res.nli_label else None,
+                    nli_score=t1_res.nli_score,
+                    semantic_similarity=t1_res.semantic_similarity,
+                    numeric_check_passed=t1_res.numeric_check_passed,
+                    schema_check_passed=t1_res.schema_check_passed,
+                    evidence_anchored=t1_res.evidence_anchored,
+                    latency_ms=t1_res.latency_ms,
+                    tokens_used=0,
+                    reason_codes=[*t1_res.reason_codes, "fix_ladder_reverify"],
+                    rationale=t1_res.rationale,
+                )
             )
             t2_res_out = tier2_verifier.verify_flagged_claim(
                 run_id=execution.id,
@@ -588,10 +652,30 @@ def run_fix_ladder(
                 seed=seed,
                 budget=budget,
             )
-            total_tokens += t2_res_out.result.tokens_used
+            db.add(
+                VerificationResultRecord(
+                    org_id=org_id,
+                    workflow_execution_id=execution.id,
+                    claim_id=trigger_claim_id,
+                    tier=t2_res_out.result.tier.value,
+                    status=t2_res_out.result.status.value,
+                    verifier_model=t2_res_out.result.verifier_model,
+                    numeric_check_passed=t2_res_out.result.numeric_check_passed,
+                    schema_check_passed=t2_res_out.result.schema_check_passed,
+                    evidence_anchored=t2_res_out.result.evidence_anchored,
+                    latency_ms=t2_res_out.result.latency_ms,
+                    tokens_used=t2_res_out.result.tokens_used,
+                    reason_codes=[*t2_res_out.result.reason_codes, "fix_ladder_reverify"],
+                    rationale=t2_res_out.result.rationale,
+                )
+            )
+            step6_tokens = t2_res_out.result.tokens_used
+            total_tokens += step6_tokens
             t1_ok = t1_res.status == VerificationOutcome.VERIFIED
             t2_ok = t2_res_out.result.status == VerificationOutcome.VERIFIED
-            verified_after_fix = t1_ok and t2_ok and not force_reverification_fail
+            verified_after_fix = (
+                t1_ok and t2_ok and not force_reverification_fail and not other_unresolved
+            )
             if target_claim is not None:
                 target_claim.verification_status = (
                     "verified" if verified_after_fix else "needs_review"
@@ -600,6 +684,11 @@ def run_fix_ladder(
                 f"Re-verify T1={t1_res.status.value}, T2={t2_res_out.result.status.value}"
                 + (" (forced fail test)." if force_reverification_fail else ".")
             )
+        elif tier2_billing_hit:
+            t1_ok = False
+            t2_ok = False
+            verified_after_fix = False
+            reverify_note = "Skipped Tier 2 re-verify after billing exhaustion in Step 1."
         else:
             t1_ok = False
             t2_ok = False
@@ -622,7 +711,7 @@ def run_fix_ladder(
                 rerun_order=affected_roles,
                 detail_note=reverify_note,
                 latency_ms=(time.perf_counter() - t0) * 1000.0,
-                tokens_used=0,
+                tokens_used=step6_tokens,
             )
         )
         _emit(
@@ -648,12 +737,15 @@ def run_fix_ladder(
             f"Provisional: could not be fully verified. {reason}\n\n"
             f"Best repaired draft:\n{repaired_text}"
         )
-        if trigger_claim_id is not None:
+        review_claim_id = trigger_claim_id or (
+            claim_rows[0].id if has_conflict and claim_rows else None
+        )
+        if review_claim_id is not None:
             db.add(
                 VerificationResultRecord(
                     org_id=org_id,
                     workflow_execution_id=execution.id,
-                    claim_id=trigger_claim_id,
+                    claim_id=review_claim_id,
                     tier="human_review",
                     status="needs_review",
                     verifier_model=None,
@@ -661,7 +753,11 @@ def run_fix_ladder(
                     evidence_anchored=bool(repaired_ev_ids),
                     latency_ms=0.0,
                     tokens_used=0,
-                    reason_codes=["provisional_escalation"],
+                    reason_codes=(
+                        ["provisional_source_conflict"]
+                        if trigger_claim_id is None
+                        else ["provisional_escalation"]
+                    ),
                     rationale=f"Escalated to Human Review Queue after Fix Ladder: {reason[:400]}",
                 )
             )

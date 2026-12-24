@@ -104,8 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
 
-    # Middleware runs LIFO on request: SecurityHeaders -> MaxBodySize -> CORS -> SlowAPI -> Route
+    # Middleware runs LIFO on request: SecurityHeaders -> CORS -> MaxBodySize -> SlowAPI -> Route
     app.add_middleware(SlowAPIMiddleware)
+    app.add_middleware(
+        MaxBodySizeMiddleware, max_body_bytes=resolved_settings.max_request_body_bytes
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_allow_origins,
@@ -119,9 +122,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ],
         expose_headers=["X-Request-ID"],
         max_age=600,
-    )
-    app.add_middleware(
-        MaxBodySizeMiddleware, max_body_bytes=resolved_settings.max_request_body_bytes
     )
     app.add_middleware(SecurityHeadersMiddleware)
 

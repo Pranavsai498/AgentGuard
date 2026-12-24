@@ -415,3 +415,115 @@ def test_billing_exhausted_error_fails_fast_without_retries() -> None:
     assert len(calls) == 1
     assert calls[0]["max_retries"] == 0
     assert sleeps == []
+
+
+def test_transient_service_unavailable_falls_back_honestly() -> None:
+    class ServiceUnavailableError(RuntimeError):
+        pass
+
+    seen_models: list[str] = []
+
+    def fake_completion(**kwargs: Any) -> Any:
+        m = str(kwargs["model"])
+        seen_models.append(m)
+        if m == "gemini/gemini-3.5-flash-lite":
+            raise ServiceUnavailableError("503 overloaded")
+        return {
+            "choices": [{"message": {"content": json.dumps({"answer": "ok", "score": 0.9})}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+
+    settings = _make_settings(
+        local_only_mode=False,
+        gemini_api_key=SecretStr("gem-fake-test-key-0123456789"),
+    )
+    sleeps: list[float] = []
+    gateway = LiteLLMGateway(
+        settings,
+        completion_fn=fake_completion,
+        backoff_base_seconds=0.5,
+        sleep_fn=sleeps.append,
+    )
+    res = gateway.generate_structured(
+        model="gemini/gemini-3.5-flash-lite",
+        fallback_models=("gemini/gemini-3.1-flash-lite",),
+        system_prompt="sys",
+        user_prompt="prompt",
+        output_model=_TinyOutput,
+        seed=7,
+        budget=RunBudgetTracker(token_budget=500, time_limit_seconds=10),
+        max_retries=1,
+    )
+    assert res.model == "gemini/gemini-3.1-flash-lite"
+    assert res.output.answer == "ok"
+    assert seen_models == [
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.5-flash-lite",
+        "gemini/gemini-3.1-flash-lite",
+    ]
+    assert sleeps == [0.5]
+
+    # Billing exhaustion must fail fast without trying fallback models.
+    billing_models: list[str] = []
+
+    def fake_billing(**kwargs: Any) -> Any:
+        billing_models.append(str(kwargs["model"]))
+        raise RuntimeError("insufficient_quota: no credits remaining")
+
+    gw_billing = LiteLLMGateway(
+        settings,
+        completion_fn=fake_billing,
+        backoff_base_seconds=0.5,
+        sleep_fn=sleeps.append,
+    )
+    with pytest.raises(BillingExhaustedError):
+        gw_billing.generate_structured(
+            model="gemini/gemini-3.5-flash-lite",
+            fallback_models=("gemini/gemini-3.1-flash-lite",),
+            system_prompt="sys",
+            user_prompt="prompt",
+            output_model=_TinyOutput,
+            seed=7,
+            budget=RunBudgetTracker(token_budget=500, time_limit_seconds=10),
+            max_retries=1,
+        )
+    assert billing_models == ["gemini/gemini-3.5-flash-lite"]
+
+
+def test_gemini_rpm_429_is_retried_not_billing_exhausted() -> None:
+    calls = 0
+
+    def fake_rpm(**kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError(
+                "429 You exceeded your current quota, please check your plan and billing details. "
+                "generativelanguage.googleapis.com requests per minute retryDelay 1s"
+            )
+        return {
+            "choices": [{"message": {"content": json.dumps({"answer": "recovered", "score": 1})}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+        }
+
+    settings = _make_settings(
+        local_only_mode=False,
+        gemini_api_key=SecretStr("gem-fake-test-key-0123456789"),
+    )
+    gw = LiteLLMGateway(
+        settings,
+        completion_fn=fake_rpm,
+        backoff_base_seconds=0.0,
+        sleep_fn=lambda _s: None,
+    )
+    out = gw.generate_structured(
+        model="gemini/gemini-3.5-flash-lite",
+        system_prompt="sys",
+        user_prompt="prompt",
+        output_model=_TinyOutput,
+        seed=1,
+        budget=RunBudgetTracker(token_budget=500, time_limit_seconds=10),
+        max_retries=1,
+    )
+    assert out.output.answer == "recovered"
+    assert calls == 2

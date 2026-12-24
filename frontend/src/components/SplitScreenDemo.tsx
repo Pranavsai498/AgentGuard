@@ -36,6 +36,7 @@ export function SplitScreenDemo({
   const [agentDraft, setAgentDraft] = useState(DEFAULT_DRAFT);
   const [result, setResult] = useState<SplitScreenDemoResponse | null>(null);
   const [frameIdx, setFrameIdx] = useState(0);
+  const [runCounter, setRunCounter] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +74,15 @@ export function SplitScreenDemo({
       );
       setResult(data);
       setFrameIdx(0);
+      setRunCounter((c) => c + 1);
       setPlaying(true);
+      if (auth.selectedOrg?.org_id) {
+        const orgId = auth.selectedOrg.org_id;
+        const { invalidatePrefix } = await import("../lib/swrCache");
+        invalidatePrefix(`${orgId}:lab-runs`);
+        invalidatePrefix(`${orgId}:overview`);
+        invalidatePrefix(`${orgId}:showcase`);
+      }
     } catch (err: unknown) {
       setError(
         err instanceof ApiClientError ? err.message : "Failed to run verification & healing demo.",
@@ -186,6 +195,7 @@ export function SplitScreenDemo({
 
       {/* Shared AgentGuard Ring Live View (idle walkthrough or real demo run events) */}
       <AgentRingLiveView
+        key={`demo-ring-${runCounter}`}
         events={ringEvents}
         topology={topology}
         mode={result ? (result.mode === "LIVE" ? "LIVE" : "MOCK") : activeMode}
@@ -252,8 +262,18 @@ export function SplitScreenDemo({
                 ))}
               </div>
               <div className="rounded-lg bg-navy-900 p-2.5 text-xs text-slate-200">
-                <strong className="text-emerald-300">
-                  {result.right_detected ? "Healed Output:" : "Verified Output:"}
+                <strong
+                  className={
+                    result.right_detected && !result.right_healed
+                      ? "text-amber-300"
+                      : "text-emerald-300"
+                  }
+                >
+                  {result.right_detected
+                    ? result.right_healed
+                      ? "Healed Output:"
+                      : "Provisional Output:"
+                    : "Verified Output:"}
                 </strong>{" "}
                 {result.healed_output}
               </div>

@@ -64,6 +64,7 @@ export function AuditLogsPage({ onOpenAuth }: AuditLogsPageProps) {
 
   const handleCreateOrg = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (creatingOrg) return;
     setOrgError(null);
     setCreatingOrg(true);
     try {

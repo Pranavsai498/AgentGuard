@@ -3,32 +3,46 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiClientError, fetchCustomerTelemetry, fetchCustomerUsage } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
+import { getCached, setCached } from "../lib/swrCache";
 import type { CustomerQuotaResponse, CustomerTelemetryResponse } from "../types/api";
 
 export function ProfilePage() {
   const auth = useAuth();
-  const [quota, setQuota] = useState<CustomerQuotaResponse | null>(null);
-  const [telemetry, setTelemetry] = useState<CustomerTelemetryResponse | null>(null);
+  const orgId = auth.selectedOrg?.org_id ?? null;
+  const quotaKey = orgId ? `${orgId}:profile-quota` : null;
+  const telemetryKey = orgId ? `${orgId}:profile-telemetry` : null;
+  const [quota, setQuota] = useState<CustomerQuotaResponse | null>(() =>
+    quotaKey ? getCached<CustomerQuotaResponse>(quotaKey, 60_000) : null,
+  );
+  const [telemetry, setTelemetry] = useState<CustomerTelemetryResponse | null>(() =>
+    telemetryKey ? getCached<CustomerTelemetryResponse>(telemetryKey, 60_000) : null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
-    setLoading(true);
+    if (!auth.accessToken || !orgId || !quotaKey || !telemetryKey) return;
+    const cachedQ = getCached<CustomerQuotaResponse>(quotaKey, 60_000);
+    const cachedT = getCached<CustomerTelemetryResponse>(telemetryKey, 60_000);
+    if (cachedQ) setQuota(cachedQ);
+    if (cachedT) setTelemetry(cachedT);
+    if (!cachedQ && !cachedT) setLoading(true);
     setError(null);
     try {
       const [q, t] = await Promise.all([
-        fetchCustomerUsage(auth.accessToken, auth.selectedOrg.org_id),
-        fetchCustomerTelemetry(auth.accessToken, auth.selectedOrg.org_id),
+        fetchCustomerUsage(auth.accessToken, orgId),
+        fetchCustomerTelemetry(auth.accessToken, orgId),
       ]);
       setQuota(q);
       setTelemetry(t);
+      setCached(quotaKey, q);
+      setCached(telemetryKey, t);
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Could not load profile details.");
     } finally {
       setLoading(false);
     }
-  }, [auth.accessToken, auth.selectedOrg]);
+  }, [auth.accessToken, orgId, quotaKey, telemetryKey]);
 
   useEffect(() => {
     void load();
@@ -61,7 +75,7 @@ export function ProfilePage() {
 
       {/* Customer Information + Total Tokens Used */}
       <div className="grid gap-4 lg:grid-cols-3">
-        <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5 lg:col-span-2">
+        <section className="ag-glass rounded-2xl p-5 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-teal-accent/35 bg-teal-accent/15 text-teal-200">
@@ -118,7 +132,7 @@ export function ProfilePage() {
           </dl>
         </section>
 
-        <section className="flex flex-col justify-between rounded-2xl border border-purple-500/30 bg-navy-900 p-5">
+        <section className="ag-glass flex flex-col justify-between rounded-2xl border-purple-500/30 p-5">
           <div>
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <Sparkles className="h-4 w-4 text-purple-300" aria-hidden="true" />
@@ -136,7 +150,7 @@ export function ProfilePage() {
 
       {/* Real Customer Run Metrics (Lab Runs Excluded) */}
       {telemetry ? (
-        <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5 text-xs">
+        <section className="ag-glass rounded-2xl p-5 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-white">
               Real Customer Run Metrics (Lab Runs Excluded)

@@ -125,25 +125,37 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
   }, [load]);
 
   const handleReviewGroup = async (claimIds: string[], decision: "verified" | "rejected") => {
-    if (!auth.accessToken || !auth.selectedOrg || !executionId || claimIds.length === 0) return;
+    if (
+      reviewingClaimId !== null ||
+      !auth.accessToken ||
+      !auth.selectedOrg ||
+      !executionId ||
+      claimIds.length === 0
+    ) {
+      return;
+    }
+    const orgId = auth.selectedOrg.org_id;
     setReviewingClaimId(claimIds[0]);
     setReviewError(null);
+    let anySaved = false;
     try {
       for (const cid of claimIds) {
-        await reviewCustomerClaim(
-          auth.accessToken,
-          auth.selectedOrg.org_id,
-          executionId,
-          cid,
-          decision,
-        );
+        await reviewCustomerClaim(auth.accessToken, orgId, executionId, cid, decision);
+        anySaved = true;
       }
-      await load();
     } catch (err: unknown) {
       setReviewError(
         err instanceof ApiClientError ? err.message : "Could not save your review decision.",
       );
     } finally {
+      if (anySaved) {
+        const { invalidatePrefix } = await import("../lib/swrCache");
+        invalidatePrefix(`${orgId}:customer-runs`);
+        invalidatePrefix(`${orgId}:profile-`);
+        invalidatePrefix(`${orgId}:overview`);
+        invalidatePrefix(`${orgId}:showcase`);
+        await load();
+      }
       setReviewingClaimId(null);
     }
   };
@@ -192,15 +204,19 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
 
   const isTrivialStub = (text: string): boolean => {
     const clean = text.replace(/\s+/g, " ").trim();
+    if (!clean) return true;
+    // Never hide short factual claims that carry numbers, currency, or percentages.
+    if (/\d/.test(clean)) return false;
     if (clean.length < 12) return true;
-    return /^[A-Za-z0-9\s/()&-]+:\s*(?:\d+[.)]?)?$/.test(clean);
+    return /^[A-Za-z\s/()&-]+:\s*$/.test(clean);
   };
 
+  // Strip only bullet/list markers, NEVER bare leading digits like "12%" vs "18%".
   const normalizeClaimKey = (text: string): string =>
     text
       .toLowerCase()
       .replace(/["'`]/g, "")
-      .replace(/^[-*•\d.)\s]+/, "")
+      .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, "")
       .replace(/\s+/g, " ")
       .trim();
 
@@ -226,7 +242,11 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
     }
   }
   const pendingApprovalGroups = Array.from(groupedMap.values());
-  const isAllVerified = ["clean", "verified", "fixed_and_verified"].includes(run.protection_status);
+  const isAllVerified =
+    ["clean", "verified", "fixed_and_verified"].includes(run.protection_status) &&
+    run.claims_flagged === 0 &&
+    run.claims_total > 0 &&
+    run.claims_verified === run.claims_total;
   const ringEvents = buildEventsFromCustomerRun(run);
   const ringTopology: RingTopology =
     run.topology === "star" || run.topology === "mesh" ? run.topology : "linear";
@@ -265,7 +285,11 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             <div>
               <p className="text-sm font-semibold text-emerald-100">
                 {run.calm_message ??
-                  `Checked ${run.claims_total} claims against your sources: all verified.`}
+                  (run.protection_status === "fixed_and_verified"
+                    ? `Issue caught, repaired, and re-verified (${run.claims_verified}/${run.claims_total} claims verified).`
+                    : run.claims_verified === run.claims_total
+                      ? `Checked ${run.claims_total} claims against your sources: all verified.`
+                      : `${run.claims_verified} of ${run.claims_total} claims verified.`)}
               </p>
               <p className="mt-0.5 text-xs text-emerald-200/80">
                 No unsupported facts or unverified numbers remain in this answer.

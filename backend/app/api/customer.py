@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -83,31 +84,31 @@ class UrlFetchRequest(BaseModel):
 class UrlFetchResponse(BaseModel):
     """Sanitized remote URL source payload."""
 
-    final_url: str
-    content_type: str
-    byte_length: int
-    raw_sha256: str
-    extracted_text: str
+    final_url: str = Field(max_length=2048)
+    content_type: str = Field(max_length=128)
+    byte_length: int = Field(ge=0, le=52_428_800)
+    raw_sha256: str = Field(max_length=128)
+    extracted_text: str = Field(max_length=100_000)
     injection_flagged: bool
-    injection_styles: list[str]
-    injection_reasons: list[str]
+    injection_styles: list[str] = Field(default_factory=list, max_length=64)
+    injection_reasons: list[str] = Field(default_factory=list, max_length=64)
 
 
 class UploadedFileResponse(BaseModel):
     """Metadata and safe extraction result for an uploaded customer document."""
 
-    file_id: str
-    safe_filename: str
-    detected_type: str
-    byte_length: int
-    page_count: int | None
-    raw_sha256: str
-    extracted_text: str
+    file_id: str = Field(max_length=64)
+    safe_filename: str = Field(max_length=128)
+    detected_type: str = Field(max_length=32)
+    byte_length: int = Field(ge=0, le=52_428_800)
+    page_count: int | None = Field(default=None, ge=0, le=10_000)
+    raw_sha256: str = Field(max_length=128)
+    extracted_text: str = Field(max_length=100_000)
     injection_flagged: bool
-    injection_styles: list[str]
-    injection_reasons: list[str]
-    storage_backend: str
-    storage_path: str | None
+    injection_styles: list[str] = Field(default_factory=list, max_length=64)
+    injection_reasons: list[str] = Field(default_factory=list, max_length=64)
+    storage_backend: str = Field(max_length=64)
+    storage_path: str | None = Field(default=None, max_length=512)
 
 
 class CustomerRunCreateRequest(BaseModel):
@@ -427,12 +428,15 @@ def start_customer_run(
             }
         )
     for idx, fsrc in enumerate(body.fetched_sources):
-        if fsrc.injection_flagged:
+        # Always re-scan and recompute SHA-256 server-side; never trust client flags.
+        rescan = scan_untrusted_text(fsrc.extracted_text)
+        server_sha = hashlib.sha256(fsrc.extracted_text.encode("utf-8")).hexdigest()
+        if rescan.flagged:
             injection_findings.append(
                 {
-                    "origin": f"url:{fsrc.final_url}",
-                    "styles": list(fsrc.injection_styles),
-                    "reasons": list(fsrc.injection_reasons),
+                    "origin": f"url:{fsrc.final_url[:200]}",
+                    "styles": list(rescan.reason_codes),
+                    "reasons": [f.description for f in rescan.findings],
                 }
             )
         serialized_sources.append(
@@ -442,18 +446,36 @@ def start_customer_run(
                 "label": fsrc.final_url[:120],
                 "text": fsrc.extracted_text,
                 "uri": fsrc.final_url,
-                "raw_sha256": fsrc.raw_sha256,
+                "raw_sha256": server_sha,
             }
         )
 
-    serialized_files = [f.model_dump() for f in body.uploaded_files]
+    serialized_files = []
+    valid_storage_paths: list[str] = []
     for f in body.uploaded_files:
-        if f.injection_flagged:
+        f_scan = scan_untrusted_text(f.extracted_text)
+        f_sha = hashlib.sha256(f.extracted_text.encode("utf-8")).hexdigest()
+        fd = f.model_dump()
+        fd["injection_flagged"] = f_scan.flagged
+        fd["injection_styles"] = list(f_scan.reason_codes)
+        fd["injection_reasons"] = [x.description for x in f_scan.findings]
+        fd["raw_sha256"] = f_sha
+        # Reject cross-org storage_path spoofing.
+        sp = f.storage_path
+        if sp and (
+            sp.startswith(f"agentguard-customer-uploads/{principal.org_id}/")
+            or sp.startswith(f"{principal.org_id}/")
+        ):
+            valid_storage_paths.append(sp)
+        else:
+            fd["storage_path"] = None
+        serialized_files.append(fd)
+        if f_scan.flagged:
             injection_findings.append(
                 {
                     "origin": f"file:{f.safe_filename}",
-                    "styles": list(f.injection_styles),
-                    "reasons": list(f.injection_reasons),
+                    "styles": list(f_scan.reason_codes),
+                    "reasons": [x.description for x in f_scan.findings],
                 }
             )
 
@@ -466,7 +488,7 @@ def start_customer_run(
         protection_level=body.protection_level,
         sources=serialized_sources,
         file_metadata=serialized_files,
-        storage_paths=[f.storage_path for f in body.uploaded_files if f.storage_path],
+        storage_paths=valid_storage_paths,
         injection_findings=injection_findings,
         deleted_by_customer=False,
     )
@@ -487,8 +509,8 @@ def start_customer_run(
             settings=settings,
             mode=run_mode,
             seed=body.seed,
-            token_budget=max(quota.tokens_per_run, 10_000_000),
-            time_limit_seconds=max(settings.default_max_time_seconds, 300),
+            token_budget=quota.tokens_per_run,
+            time_limit_seconds=max(settings.default_max_time_seconds, 120),
             tier1_verifier=tier1,
             tier2_verifier=tier2,
             gateway=gateway,
@@ -496,10 +518,17 @@ def start_customer_run(
             run_kind=run_kind,
         )
     except LLMGatewayError as exc:
+        from app.services.llm_gateway import KillSwitchActiveError
+
         db.rollback()
+        if isinstance(exc, KillSwitchActiveError):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Execution blocked: GLOBAL_KILL_SWITCH is active.",
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"LLM execution failed: {exc}",
+            detail=f"LLM execution failed: {type(exc).__name__}.",
         ) from exc
 
     return _build_run_detail(db, principal.org_id, summary.execution_id)
@@ -587,6 +616,18 @@ def delete_customer_run(
     ).scalar_one_or_none()
     if ci is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found.")
+
+    ex_row = db.execute(
+        select(WorkflowExecution.status).where(
+            WorkflowExecution.id == execution_id,
+            WorkflowExecution.org_id == principal.org_id,
+        )
+    ).scalar_one_or_none()
+    if ex_row in {"pending", "running"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete an active run while it is still executing.",
+        )
 
     ci_id = ci.id
     session_ids = (
@@ -834,7 +875,7 @@ def review_customer_claim(
     db: Annotated[Session, Depends(get_db)],
 ) -> CustomerClaimReviewResponse:
     """Append a human_review verdict on a customer run claim without deleting prior checks."""
-    row = db.execute(
+    exec_stmt = (
         select(CustomerInput, WorkflowExecution)
         .join(WorkflowExecution, WorkflowExecution.id == CustomerInput.workflow_execution_id)
         .where(
@@ -842,7 +883,11 @@ def review_customer_claim(
             CustomerInput.workflow_execution_id == execution_id,
             CustomerInput.deleted_by_customer.is_(False),
         )
-    ).first()
+    )
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        exec_stmt = exec_stmt.with_for_update(of=WorkflowExecution)
+    row = db.execute(exec_stmt).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found.")
     execution: WorkflowExecution = row[1]
@@ -856,6 +901,39 @@ def review_customer_claim(
     ).scalar_one_or_none()
     if claim is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Claim not found.")
+
+    # Customers may not self-approve prompt-injection-flagged claims; require admin/analyst.
+    if body.decision == "verified" and principal.role == OrgRole.CUSTOMER:
+        prior_verifs = (
+            db.execute(
+                select(VerificationResultRecord.reason_codes).where(
+                    VerificationResultRecord.org_id == principal.org_id,
+                    VerificationResultRecord.claim_id == claim.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if any(
+            str(code).startswith("injection:") for codes in prior_verifs for code in (codes or [])
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Injection-flagged claims require an Admin or Analyst to approve.",
+            )
+
+    valid_ev_ids = {
+        str(eid)
+        for eid in db.execute(
+            select(EvidenceRecord.id).where(
+                EvidenceRecord.org_id == principal.org_id,
+                EvidenceRecord.workflow_execution_id == execution_id,
+            )
+        )
+        .scalars()
+        .all()
+    }
+    evidence_is_anchored = any(str(eid) in valid_ev_ids for eid in (claim.evidence_ids or []))
 
     claim.verification_status = body.decision
     rationale = body.rationale or (
@@ -872,7 +950,7 @@ def review_customer_claim(
         verifier_model=None,
         numeric_check_passed=None,
         schema_check_passed=True,
-        evidence_anchored=bool(claim.evidence_ids),
+        evidence_anchored=evidence_is_anchored,
         latency_ms=0.0,
         tokens_used=0,
         reason_codes=["human_review_decision"],
@@ -1006,9 +1084,15 @@ def get_customer_incident(
 ) -> dict[str, Any]:
     """Fetch one incident report verifying strict org_id ownership."""
     inc = db.execute(
-        select(IncidentReport).where(
+        select(IncidentReport)
+        .join(
+            CustomerInput,
+            CustomerInput.workflow_execution_id == IncidentReport.workflow_execution_id,
+        )
+        .where(
             IncidentReport.id == incident_id,
             IncidentReport.org_id == principal.org_id,
+            CustomerInput.deleted_by_customer.is_(False),
         )
     ).scalar_one_or_none()
     if inc is None:

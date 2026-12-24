@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Lock, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useAuth } from "../contexts/AuthContext";
 
 interface AuthModalProps {
@@ -16,10 +16,20 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (!open) {
+      setError(null);
+      setNotice(null);
+      setPassword("");
+      setMode("signin");
+    }
+  }, [open]);
+
   if (!open) return null;
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting) return;
     setError(null);
     setNotice(null);
     setSubmitting(true);
@@ -145,12 +155,12 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                 id="auth-password"
                 type="password"
                 required
-                minLength={8}
+                minLength={mode === "signup" ? 8 : undefined}
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="mt-1.5 w-full rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
-                placeholder="Minimum 8 characters"
+                placeholder={mode === "signup" ? "Minimum 8 characters" : "Your password"}
               />
             </div>
 

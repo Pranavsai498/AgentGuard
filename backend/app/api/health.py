@@ -65,7 +65,7 @@ def build_health_router(settings: Settings, limiter: Limiter) -> APIRouter:
         summary="Database connectivity check",
     )
     @limiter.limit(settings.rate_limit_health)
-    async def get_db_health(request: Request) -> DatabaseHealthResponse:
+    def get_db_health(request: Request) -> DatabaseHealthResponse:
         """Probe PostgreSQL/database connectivity safely via SELECT 1."""
         engine = getattr(request.app.state, "engine", None)
         if not check_database_health(engine):

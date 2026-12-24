@@ -176,16 +176,24 @@ def run_tier2_verification(
     )
     ev_map: dict[str, str] = {}
     for ev in ev_rows:
+        ev_map[ev.id] = ev.snippet
         if ev.source_id.startswith("financial_data_api:"):
             ev_map[f"ev-fin-{ev.source_id.split(':', 1)[1]}"] = ev.snippet
         else:
             ev_map[f"ev-{ev.source_id}"] = ev.snippet
 
+    if settings.global_kill_switch:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GLOBAL_KILL_SWITCH is active.",
+        )
+
     tier2: Tier2Verifier = request.app.state.tier2_verifier
     producer_model = str(execution.run_metadata.get("model", settings.llm_default_model))
     run_mode = RuntimeMode(execution.mode)
+    remaining_budget = max(0, execution.token_budget - execution.tokens_used)
     budget = RunBudgetTracker(
-        token_budget=execution.token_budget,
+        token_budget=remaining_budget,
         time_limit_seconds=float(execution.time_limit_seconds),
     )
 
@@ -235,6 +243,7 @@ def run_tier2_verification(
             rejected += 1
         if out.escalated_to_human:
             escalated += 1
+        execution.tokens_used += out.result.tokens_used
 
     append_audit_log(
         db,
@@ -312,6 +321,46 @@ def submit_human_review(
     db.add(review_row)
     db.flush()
 
+    # Keep execution.run_metadata in sync for customer/overview views.
+    ex_stmt = select(WorkflowExecution).where(
+        WorkflowExecution.id == verif.workflow_execution_id,
+        WorkflowExecution.org_id == principal.org_id,
+    )
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        ex_stmt = ex_stmt.with_for_update()
+    exec_row = db.execute(ex_stmt).scalar_one_or_none()
+    if exec_row is not None and isinstance(exec_row.run_metadata, dict):
+        all_cl = (
+            db.execute(
+                select(Claim.verification_status).where(
+                    Claim.org_id == principal.org_id,
+                    Claim.workflow_execution_id == exec_row.id,
+                )
+            )
+            .scalars()
+            .all()
+        )
+        c_total = len(all_cl)
+        c_ver = sum(1 for st in all_cl if st == "verified")
+        c_flag = c_total - c_ver
+        meta = dict(exec_row.run_metadata)
+        if c_total > 0 and c_flag == 0:
+            p_status = "verified"
+            c_msg: str | None = f"All {c_total} claims reviewed and verified."
+        else:
+            prior_st = str(meta.get("protection_status") or "needs_attention")
+            p_status = "provisional" if prior_st == "provisional" else "needs_attention"
+            c_msg = None
+        exec_row.run_metadata = {
+            **meta,
+            "claims_total": c_total,
+            "claims_verified": c_ver,
+            "claims_flagged": c_flag,
+            "protection_status": p_status,
+            "calm_message": c_msg,
+        }
+
     append_audit_log(
         db,
         org_id=principal.org_id,
@@ -357,6 +406,26 @@ def recover_execution(
     ).scalar_one_or_none()
     if execution is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found.")
+
+    from app.models.entities import CustomerInput
+
+    is_customer_run = (
+        db.execute(
+            select(CustomerInput.id).where(
+                CustomerInput.org_id == principal.org_id,
+                CustomerInput.workflow_execution_id == execution.id,
+            )
+        ).first()
+        is not None
+    )
+    if is_customer_run:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Lab surgical recovery only applies to lab executions; "
+                "customer runs use the 7-step Fix Ladder."
+            ),
+        )
 
     settings: Settings = request.app.state.settings
     gateway: LiteLLMGateway = request.app.state.llm_gateway

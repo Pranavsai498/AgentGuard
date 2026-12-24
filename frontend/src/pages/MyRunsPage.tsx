@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { ApiClientError, deleteCustomerRun, listCustomerRuns } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
+import { getCached, invalidatePrefix, setCached } from "../lib/swrCache";
 import type { CustomerRunListItem } from "../types/api";
 
 interface MyRunsPageProps {
@@ -12,35 +13,57 @@ interface MyRunsPageProps {
 
 export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
   const auth = useAuth();
-  const [runs, setRuns] = useState<CustomerRunListItem[]>([]);
+  const orgId = auth.selectedOrg?.org_id ?? null;
+  const cacheKey = orgId ? `${orgId}:customer-runs` : null;
+  const [runs, setRuns] = useState<CustomerRunListItem[]>(() =>
+    cacheKey ? (getCached<CustomerRunListItem[]>(cacheKey, 60_000) ?? []) : [],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadRuns = useCallback(async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
-    setLoading(true);
+    if (!auth.accessToken || !orgId || !cacheKey) return;
+    const cached = getCached<CustomerRunListItem[]>(cacheKey, 60_000);
+    if (cached) {
+      setRuns(cached);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const items = await listCustomerRuns(auth.accessToken, auth.selectedOrg.org_id, false);
+      const items = await listCustomerRuns(auth.accessToken, orgId, false);
       setRuns(items);
+      setCached(cacheKey, items);
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Could not load runs.");
     } finally {
       setLoading(false);
     }
-  }, [auth.accessToken, auth.selectedOrg]);
+  }, [auth.accessToken, cacheKey, orgId]);
 
   useEffect(() => {
     void loadRuns();
   }, [loadRuns]);
 
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
   const handleDelete = async (executionId: string) => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
+    if (deletingId || !auth.accessToken || !orgId || !cacheKey) return;
+    setDeletingId(executionId);
     try {
-      await deleteCustomerRun(auth.accessToken, auth.selectedOrg.org_id, executionId);
-      setRuns((prev) => prev.filter((r) => r.execution_id !== executionId));
+      await deleteCustomerRun(auth.accessToken, orgId, executionId);
+      setRuns((prev) => {
+        const next = prev.filter((r) => r.execution_id !== executionId);
+        setCached(cacheKey, next);
+        return next;
+      });
+      invalidatePrefix(`${orgId}:profile-`);
+      invalidatePrefix(`${orgId}:overview`);
+      invalidatePrefix(`${orgId}:showcase`);
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Could not delete run.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -59,7 +82,7 @@ export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
       <div className="flex flex-wrap items-center justify-end gap-3">
         <Link
           to="/workspace"
-          className="rounded-lg bg-teal-accent px-3.5 py-1.5 text-xs font-semibold text-navy-950 hover:bg-teal-300"
+          className="ag-btn-press rounded-lg bg-teal-accent px-3.5 py-1.5 text-xs font-semibold text-navy-950 hover:bg-teal-300"
         >
           New Run
         </Link>
@@ -79,7 +102,7 @@ export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
           {runs.map((run) => (
             <div
               key={run.execution_id}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-subtle bg-navy-900 p-4"
+              className="ag-glass flex flex-wrap items-center justify-between gap-4 rounded-xl p-4"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -91,7 +114,10 @@ export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                  {["clean", "verified", "fixed_and_verified"].includes(run.protection_status) ? (
+                  {["clean", "verified", "fixed_and_verified"].includes(run.protection_status) &&
+                  run.claims_flagged === 0 &&
+                  run.claims_total > 0 &&
+                  run.claims_verified === run.claims_total ? (
                     <span className="inline-flex items-center gap-1 text-emerald-300">
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                       {run.protection_status === "fixed_and_verified"
@@ -118,8 +144,9 @@ export function MyRunsPage({ basePath = "/my-runs" }: MyRunsPageProps) {
                 </Link>
                 <button
                   type="button"
+                  disabled={deletingId === run.execution_id}
                   onClick={() => void handleDelete(run.execution_id)}
-                  className="rounded-lg border border-border-subtle bg-navy-850 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                  className="rounded-lg border border-border-subtle bg-navy-850 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300 disabled:opacity-50"
                   aria-label="Delete run from history"
                   title="Deletes this run and its linked claims, checks, issues, and chats (security log is kept)."
                 >

@@ -19,6 +19,7 @@ import {
 } from "../api/client";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
+import { getCached, invalidatePrefix, setCached } from "../lib/swrCache";
 import type { ExecutionSummaryResponse, LabExecutionDetailResponse } from "../types/api";
 
 function formatDuration(ms: number): string {
@@ -45,7 +46,11 @@ function summarizeStepOutput(summary: Record<string, unknown>): string {
 
 export function LabRunsPage() {
   const auth = useAuth();
-  const [runs, setRuns] = useState<ExecutionSummaryResponse[]>([]);
+  const orgId = auth.selectedOrg?.org_id ?? null;
+  const cacheKey = orgId ? `${orgId}:lab-runs` : null;
+  const [runs, setRuns] = useState<ExecutionSummaryResponse[]>(() =>
+    cacheKey ? (getCached<ExecutionSummaryResponse[]>(cacheKey, 60_000) ?? []) : [],
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -57,12 +62,18 @@ export function LabRunsPage() {
   const canDelete = auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst";
 
   const handleDelete = async (executionId: string) => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
+    if (!auth.accessToken || !orgId || !cacheKey) return;
     setDeletingId(executionId);
     setError(null);
     try {
-      await deleteLabExecution(auth.accessToken, auth.selectedOrg.org_id, executionId);
-      setRuns((prev) => prev.filter((r) => r.id !== executionId));
+      await deleteLabExecution(auth.accessToken, orgId, executionId);
+      setRuns((prev) => {
+        const next = prev.filter((r) => r.id !== executionId);
+        setCached(cacheKey, next);
+        return next;
+      });
+      invalidatePrefix(`${orgId}:overview`);
+      invalidatePrefix(`${orgId}:showcase`);
       setExpandedId((prev) => (prev === executionId ? null : prev));
       setDetailsById((prev) => {
         const next = { ...prev };
@@ -77,17 +88,24 @@ export function LabRunsPage() {
   };
 
   const loadRuns = useCallback(async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
-    setLoading(true);
+    if (!auth.accessToken || !orgId || !cacheKey) return;
+    const cached = getCached<ExecutionSummaryResponse[]>(cacheKey, 60_000);
+    if (cached) {
+      setRuns(cached);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      setRuns(await listExecutions(auth.accessToken, auth.selectedOrg.org_id, true));
+      const items = await listExecutions(auth.accessToken, orgId, true);
+      setRuns(items);
+      setCached(cacheKey, items);
     } catch (err: unknown) {
       setError(err instanceof ApiClientError ? err.message : "Could not load lab runs.");
     } finally {
       setLoading(false);
     }
-  }, [auth.accessToken, auth.selectedOrg]);
+  }, [auth.accessToken, cacheKey, orgId]);
 
   useEffect(() => {
     void loadRuns();
@@ -165,7 +183,7 @@ export function LabRunsPage() {
             return (
               <div
                 key={run.id}
-                className="rounded-2xl border border-border-subtle bg-navy-900 p-4"
+                className="ag-glass rounded-2xl p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="min-w-0 flex-1">

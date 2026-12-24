@@ -58,7 +58,12 @@ class IngestedFileResult:
 def _sanitize_filename(filename: str) -> str:
     base = Path(filename).name.strip() or "upload.txt"
     cleaned = _SAFE_FILENAME_RE.sub("_", base)
-    return cleaned[:96]
+    stem = Path(cleaned).stem
+    suffix = Path(cleaned).suffix
+    if len(cleaned) <= 96:
+        return cleaned
+    max_stem = max(1, 96 - len(suffix))
+    return f"{stem[:max_stem]}{suffix}"
 
 
 def _extract_pdf_text(raw: bytes) -> tuple[str, int]:
@@ -88,12 +93,28 @@ def _extract_docx_text(raw: bytes) -> str:
         raise FileValidationError("DOCX file failed ZIP magic-byte check.")
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-            names = set(zf.namelist())
+            infos = zf.infolist()
+            if len(infos) > 512:
+                raise FileValidationError("DOCX archive contains too many entries.")
+            names = {info.filename for info in infos}
             if "word/document.xml" not in names:
                 raise FileValidationError("ZIP archive is not a valid DOCX document.")
-            total_uncompressed = sum(info.file_size for info in zf.infolist())
-            if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
-                raise FileValidationError("DOCX uncompressed content exceeds safety limit.")
+            total_actual = 0
+            for info in infos:
+                if info.is_dir():
+                    continue
+                with zf.open(info, "r") as member:
+                    while True:
+                        chunk = member.read(65_536)
+                        if not chunk:
+                            break
+                        total_actual += len(chunk)
+                        if total_actual > MAX_DOCX_UNCOMPRESSED_BYTES:
+                            raise FileValidationError(
+                                "DOCX uncompressed content exceeds safety limit."
+                            )
+            if len(raw) > 0 and total_actual > len(raw) * 100 and total_actual > 1_000_000:
+                raise FileValidationError("DOCX compression ratio exceeds safety limit.")
     except zipfile.BadZipFile as exc:
         raise FileValidationError("Corrupted or invalid DOCX archive.") from exc
 
@@ -229,7 +250,8 @@ def validate_and_ingest_file(
     if not raw_text.strip():
         raise FileValidationError("Uploaded file contained no extractable text.")
 
-    scan = scan_untrusted_text(raw_text)
+    bounded_text = raw_text[: MAX_EXTRACTED_CHARS * 2]
+    scan = scan_untrusted_text(bounded_text)
     normalized = unicodedata.normalize("NFKC", raw_text).strip()[:MAX_EXTRACTED_CHARS]
     file_id = str(uuid4())
     storage_backend, storage_path = _upload_to_private_supabase_bucket(

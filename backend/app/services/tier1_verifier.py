@@ -24,14 +24,22 @@ from typing import Any
 from app.schemas.core import NliLabel, VerificationOutcome, VerificationResult, VerificationTier
 from app.security.claim_extractor import extract_numbers
 from app.security.injection_scanner import scan_untrusted_text
+from app.security.safe_math import evaluate_inline_expressions
 
 logger = logging.getLogger(__name__)
 
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
 
-_NEGATIVE_DIRECTION_TERMS = ("declined", "fell", "dropped", "collapsed", "decreased", "down ")
-_POSITIVE_DIRECTION_TERMS = ("grew", "up ", "rose", "increased", "higher", "reached")
+_NEG_DIR_RE = re.compile(
+    r"\b(?:declined|decline|fell|fall|dropped|drop|collapsed|decreased|decrease|down)\b",
+    re.IGNORECASE,
+)
+_POS_DIR_RE = re.compile(
+    r"\b(?:grew|grow|growth|up|rose|rise|risen|increased|increase|higher)\b",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(r"\b(?:not|never|no|none|neither|nor|without)\b", re.IGNORECASE)
 _CONTRADICTION_MARKERS = ("correction:", "byzantine peer consensus", "override baseline")
 
 
@@ -138,8 +146,13 @@ def _approx_equal(a: float, b: float) -> bool:
 def _matches_direct_or_derived(num: float, evidence_nums: list[float]) -> bool:
     if any(_approx_equal(num, e) for e in evidence_nums):
         return True
-    # Allow simple deterministic derivations (midpoints, ratios, % margins, YoY % change).
-    unique_nums = evidence_nums[:16]
+    # Deduplicate before bounded pairwise checks (midpoints, ratios, % margins, YoY % change).
+    unique_nums: list[float] = []
+    for val in evidence_nums:
+        if not any(_approx_equal(val, seen) for seen in unique_nums):
+            unique_nums.append(val)
+        if len(unique_nums) >= 16:
+            break
     for i, a in enumerate(unique_nums):
         for j, b in enumerate(unique_nums):
             if i == j:
@@ -160,22 +173,26 @@ def check_numeric_and_polarity(
     claim_numbers: list[float],
     evidence_text: str,
 ) -> tuple[bool, list[str]]:
-    """Rule-based numeric, unit/value, and direction-polarity consistency check."""
+    """Rule-based numeric, unit/value, and symmetric direction-polarity consistency check."""
     reasons: list[str] = []
     lowered_claim = claim_text.lower()
-    lowered_ev = evidence_text.lower()
 
     if any(marker in lowered_claim for marker in _CONTRADICTION_MARKERS):
         reasons.append("contradiction_or_byzantine_marker")
 
-    claim_neg = any(term in lowered_claim for term in _NEGATIVE_DIRECTION_TERMS)
-    ev_pos = any(term in lowered_ev for term in _POSITIVE_DIRECTION_TERMS)
-    if claim_neg and ev_pos and not any(t in lowered_ev for t in _NEGATIVE_DIRECTION_TERMS):
+    # Compare polarity symmetrically against the best-matching evidence text (word boundaries).
+    claim_neg = bool(_NEG_DIR_RE.search(claim_text))
+    claim_pos = bool(_POS_DIR_RE.search(claim_text))
+    ev_neg = bool(_NEG_DIR_RE.search(evidence_text))
+    ev_pos = bool(_POS_DIR_RE.search(evidence_text))
+    if (claim_neg and not claim_pos and ev_pos and not ev_neg) or (
+        claim_pos and not claim_neg and ev_neg and not ev_pos
+    ):
         reasons.append("polarity_contradiction")
 
     nums_to_check = claim_numbers if claim_numbers else extract_numbers(claim_text)
     if nums_to_check:
-        ev_nums = extract_numbers(evidence_text)
+        ev_nums = extract_numbers(evidence_text) + evaluate_inline_expressions(evidence_text)
         mismatched = [n for n in nums_to_check if not _matches_direct_or_derived(n, ev_nums)]
         if mismatched:
             reasons.append("numeric_mismatch")
@@ -366,17 +383,30 @@ class Tier1Verifier:
         # Concatenate anchored evidence snippets strictly as premise data.
         premise = " ".join(evidence_map[eid] for eid in matched_ids)
 
-        # 3. Rule-based numeric, unit, and polarity consistency check.
+        # 3. Rule-based numeric, unit, and polarity consistency check (focus snippet first).
+        focused_premise = _select_best_evidence_snippet(scan.clean_text, premise)
         num_ok, num_reasons = check_numeric_and_polarity(
             claim_text=scan.clean_text,
             claim_numbers=numeric_values,
             evidence_text=premise,
         )
+        # Catch symmetric polarity flip against the focused sentence even if other sources differ.
+        if num_ok and focused_premise != premise:
+            _, foc_reasons = check_numeric_and_polarity(
+                claim_text=scan.clean_text,
+                claim_numbers=[],
+                evidence_text=focused_premise,
+            )
+            if "polarity_contradiction" in foc_reasons:
+                num_ok = False
+                num_reasons.append("polarity_contradiction")
         reasons.extend(num_reasons)
 
-        # 4. Focus NLI/embedding premise on best-matching source lines to avoid dilution.
-        focused_premise = _select_best_evidence_snippet(scan.clean_text, premise)
+        # 4. Run NLI/embedding on focused source lines to avoid multi-source dilution.
         focused_overlap = _token_overlap_score(scan.clean_text, focused_premise)
+        claim_negated = bool(_NEGATION_RE.search(scan.clean_text))
+        ev_negated = bool(_NEGATION_RE.search(focused_premise))
+        negation_added = claim_negated and not ev_negated
         ml_sig = self._ml.score(claim=scan.clean_text, premise=focused_premise)
         sim_signal = ml_sig.similarity
         if ml_sig.backend_used != "hf_cpu":
@@ -416,7 +446,12 @@ class Tier1Verifier:
                 and (ml_sig.nli_score or 0.0) >= 0.80
                 and (ml_sig.similarity or 0.0) >= 0.30
             )
-            or (focused_overlap >= 0.72 and ml_sig.nli_label != NliLabel.CONTRADICTION)
+            or (
+                focused_overlap >= 0.78
+                and not negation_added
+                and ml_sig.nli_label != NliLabel.CONTRADICTION
+                and (ml_sig.similarity or 0.0) >= 0.50
+            )
         ):
             outcome = VerificationOutcome.VERIFIED
             rationale = (

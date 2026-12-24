@@ -42,7 +42,8 @@ def append_audit_log(
     concurrent writers cannot fork the sequence chain.
     """
     org_stmt = select(Organization).where(Organization.id == org_id)
-    if db.bind is not None and db.bind.dialect.name == "postgresql":
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
         org_stmt = org_stmt.with_for_update()
     org = db.execute(org_stmt).scalar_one_or_none()
     if org is None:

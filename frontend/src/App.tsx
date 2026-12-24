@@ -45,13 +45,27 @@ function AppShell() {
   const auth = useAuth();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const isCustomer = auth.selectedOrg?.role === "customer";
+  const orgReady = !auth.loading;
+  const isUnresolvedSignedIn = Boolean(auth.accessToken) && !auth.selectedOrg;
+  const blockLabView = isCustomer || (orgReady && isUnresolvedSignedIn);
   const openAuth = () => setAuthModalOpen(true);
+
+  if (!orgReady) {
+    return (
+      <>
+        <SidebarLayout health={health} onOpenAuth={openAuth}>
+          <LoadingState label="Restoring session..." />
+        </SidebarLayout>
+        <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      </>
+    );
+  }
 
   return (
     <>
       <SidebarLayout health={health} onOpenAuth={openAuth}>
         <Suspense fallback={<LoadingState label="Loading page..." />}>
-          <Routes>
+          <Routes key={auth.selectedOrg?.org_id ?? "signed-out"}>
             <Route
               path="/workspace"
               element={
@@ -72,21 +86,21 @@ function AppShell() {
             <Route
               path="/"
               element={
-                isCustomer ? <Navigate to="/workspace" replace /> : <OverviewPage health={health} />
+                blockLabView ? <Navigate to="/workspace" replace /> : <OverviewPage health={health} />
               }
             />
             <Route
               path="/lab-runs"
-              element={isCustomer ? <Navigate to="/workspace" replace /> : <LabRunsPage />}
+              element={blockLabView ? <Navigate to="/workspace" replace /> : <LabRunsPage />}
             />
             <Route
               path="/lab-runs/:executionId"
-              element={<Navigate to={isCustomer ? "/workspace" : "/lab-runs"} replace />}
+              element={<Navigate to={blockLabView ? "/workspace" : "/lab-runs"} replace />}
             />
             <Route
               path="/provenance-dag"
               element={
-                isCustomer ? (
+                blockLabView ? (
                   <Navigate to="/workspace" replace />
                 ) : (
                   <ProvenanceDagPage onOpenAuth={openAuth} />
@@ -96,7 +110,7 @@ function AppShell() {
             <Route
               path="/audit-logs"
               element={
-                isCustomer ? (
+                blockLabView ? (
                   <Navigate to="/workspace" replace />
                 ) : (
                   <AuditLogsPage onOpenAuth={openAuth} />
@@ -106,10 +120,10 @@ function AppShell() {
             <Route
               path="/settings"
               element={
-                isCustomer ? <Navigate to="/workspace" replace /> : <SettingsPage health={health} />
+                blockLabView ? <Navigate to="/workspace" replace /> : <SettingsPage health={health} />
               }
             />
-            <Route path="*" element={<Navigate to={isCustomer ? "/workspace" : "/"} replace />} />
+            <Route path="*" element={<Navigate to={blockLabView ? "/workspace" : "/"} replace />} />
           </Routes>
         </Suspense>
       </SidebarLayout>

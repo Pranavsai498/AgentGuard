@@ -26,7 +26,7 @@ import {
 import { AgentRingLiveView } from "../components/agentRing/AgentRingLiveView";
 import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer";
 import type { RingTopology } from "../components/agentRing/ringTypes";
-import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
+import { EmptyState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
 import type {
   CustomerRunDetailResponse,
@@ -85,13 +85,13 @@ export function MyWorkspacePage({
   const [submitting, setSubmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [fetchingUrl, setFetchingUrl] = useState(false);
+  const [bootstrapping, setBootstrapping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
   const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
   const answerRef = useRef<HTMLElement | null>(null);
-  const ringRef = useRef<HTMLDivElement | null>(null);
   const [latestRun, setLatestRun] = useState<CustomerRunDetailResponse | null>(null);
   const ringEvents = useMemo(
     () => (latestRun ? buildEventsFromCustomerRun(latestRun) : []),
@@ -107,34 +107,44 @@ export function MyWorkspacePage({
   );
 
   const handleReviewGroup = async (claimIds: string[], decision: "verified" | "rejected") => {
-    if (!auth.accessToken || !auth.selectedOrg || !latestRun || claimIds.length === 0) return;
+    if (
+      reviewingClaimId !== null ||
+      !auth.accessToken ||
+      !auth.selectedOrg ||
+      !latestRun ||
+      claimIds.length === 0
+    ) {
+      return;
+    }
+    const orgId = auth.selectedOrg.org_id;
+    const targetExecId = latestRun.execution_id;
     setReviewingClaimId(claimIds[0]);
     setReviewError(null);
+    let anySaved = false;
     try {
       for (const cid of claimIds) {
-        await reviewCustomerClaim(
-          auth.accessToken,
-          auth.selectedOrg.org_id,
-          latestRun.execution_id,
-          cid,
-          decision,
-        );
+        await reviewCustomerClaim(auth.accessToken, orgId, targetExecId, cid, decision);
+        anySaved = true;
       }
-      const updated = await getCustomerRunDetail(
-        auth.accessToken,
-        auth.selectedOrg.org_id,
-        latestRun.execution_id,
-      );
-      setLatestRun(updated);
-      setReviewRevision((prev) => prev + 1);
-      window.setTimeout(() => {
-        ringRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 120);
     } catch (err: unknown) {
       setReviewError(
         err instanceof ApiClientError ? err.message : "Could not save your review decision.",
       );
     } finally {
+      if (anySaved) {
+        const { invalidatePrefix } = await import("../lib/swrCache");
+        invalidatePrefix(`${orgId}:customer-runs`);
+        invalidatePrefix(`${orgId}:profile-`);
+        invalidatePrefix(`${orgId}:overview`);
+        invalidatePrefix(`${orgId}:showcase`);
+        try {
+          const updated = await getCustomerRunDetail(auth.accessToken, orgId, targetExecId);
+          setLatestRun(updated);
+          setReviewRevision((prev) => prev + 1);
+        } catch {
+          // Non-fatal; review was already persisted.
+        }
+      }
       setReviewingClaimId(null);
     }
   };
@@ -143,14 +153,18 @@ export function MyWorkspacePage({
     if (!latestRun) return [];
     const isTrivialStub = (text: string): boolean => {
       const clean = text.replace(/\s+/g, " ").trim();
+      if (!clean) return true;
+      // Never hide short factual claims that carry numbers, currency, or percentages.
+      if (/\d/.test(clean)) return false;
       if (clean.length < 12) return true;
-      return /^[A-Za-z0-9\s/()&-]+:\s*(?:\d+[.)]?)?$/.test(clean);
+      return /^[A-Za-z\s/()&-]+:\s*$/.test(clean);
     };
+    // Strip only bullet/list markers, NEVER bare leading digits like "12%" vs "18%".
     const normalizeKey = (text: string): string =>
       text
         .toLowerCase()
         .replace(/["'`]/g, "")
-        .replace(/^[-*•\d.)\s]+/, "")
+        .replace(/^(?:[-*•]\s+|\d+[.)]\s+)/, "")
         .replace(/\s+/g, " ")
         .trim();
 
@@ -230,15 +244,21 @@ export function MyWorkspacePage({
         {error ? <p className="mt-3 text-xs text-red-300">{error}</p> : null}
         <button
           type="button"
+          disabled={bootstrapping}
           onClick={() => {
+            if (bootstrapping) return;
             setError(null);
-            void auth.bootstrapCustomer().catch((err: unknown) => {
-              setError(err instanceof Error ? err.message : "Could not initialize workspace.");
-            });
+            setBootstrapping(true);
+            void auth
+              .bootstrapCustomer()
+              .catch((err: unknown) => {
+                setError(err instanceof Error ? err.message : "Could not initialize workspace.");
+              })
+              .finally(() => setBootstrapping(false));
           }}
-          className="mt-5 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300"
+          className="mt-5 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
         >
-          Create Workspace
+          {bootstrapping ? "Creating..." : "Create Workspace"}
         </button>
       </div>
     );
@@ -286,20 +306,28 @@ export function MyWorkspacePage({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!auth.accessToken || !auth.selectedOrg || taskText.trim().length < 5) return;
+    if (submitting || uploading || fetchingUrl || !auth.accessToken || !auth.selectedOrg || taskText.trim().length < 5) {
+      return;
+    }
+    const orgId = auth.selectedOrg.org_id;
     setSubmitting(true);
     setError(null);
     try {
       const pendingSources = pastedText.trim()
         ? [...pastedSources, { label: pastedLabel.trim() || "Notes", text: pastedText.trim() }]
         : pastedSources;
-      const run = await createCustomerRun(auth.accessToken, auth.selectedOrg.org_id, {
+      const run = await createCustomerRun(auth.accessToken, orgId, {
         task_text: taskText.trim(),
         protection_level: protectionLevel,
         sources: pendingSources,
         fetched_sources: fetchedSources,
         uploaded_files: uploadedFiles,
       });
+      const { invalidatePrefix } = await import("../lib/swrCache");
+      invalidatePrefix(`${orgId}:customer-runs`);
+      invalidatePrefix(`${orgId}:profile-`);
+      invalidatePrefix(`${orgId}:overview`);
+      invalidatePrefix(`${orgId}:showcase`);
       setLatestRun(run);
       setReviewRevision(0);
       setReviewError(null);
@@ -346,7 +374,19 @@ export function MyWorkspacePage({
       </div>
 
       {error ? (
-        <ErrorState title="Action blocked" message={error} onRetry={() => setError(null)} />
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-tainted/45 bg-status-tainted/10 px-4 py-3 text-xs text-red-200"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError(null)}
+            className="rounded-md border border-red-400/40 px-2.5 py-1 text-[11px] font-medium hover:bg-red-500/20"
+          >
+            Dismiss
+          </button>
+        </div>
       ) : null}
 
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5 rounded-2xl border border-border-subtle bg-navy-900 p-6">
@@ -398,6 +438,12 @@ export function MyWorkspacePage({
               type="text"
               value={pastedLabel}
               onChange={(e) => setPastedLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleAddSource();
+                }
+              }}
               placeholder="Source label"
               className="w-full rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs text-white focus:border-teal-accent focus:outline-none"
             />
@@ -456,6 +502,12 @@ export function MyWorkspacePage({
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleFetchUrl();
+                  }
+                }}
                 placeholder="https://example.com/public-doc.txt"
                 className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
               />
@@ -489,10 +541,10 @@ export function MyWorkspacePage({
                 </button>
               </div>
             ))}
-            {fetchedSources.map((u) => (
+            {fetchedSources.map((u, idx) => (
               <div
-                key={u.raw_sha256}
-                className="flex items-center justify-between rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs"
+                key={`${u.final_url}-${u.raw_sha256}-${idx}`}
+                className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs"
               >
                 <span className="truncate text-slate-200">
                   {u.final_url}
@@ -500,10 +552,8 @@ export function MyWorkspacePage({
                 </span>
                 <button
                   type="button"
-                  onClick={() =>
-                    setFetchedSources((p) => p.filter((x) => x.raw_sha256 !== u.raw_sha256))
-                  }
-                  className="text-slate-400 hover:text-red-300"
+                  onClick={() => setFetchedSources((p) => p.filter((_, i) => i !== idx))}
+                  className="shrink-0 text-slate-400 hover:text-red-300"
                   aria-label="Remove fetched URL"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -520,12 +570,11 @@ export function MyWorkspacePage({
                 ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
                 : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
             </span>
-            {error ? <p className="text-xs font-medium text-red-300">{error}</p> : null}
           </div>
           <button
             type="submit"
-            disabled={submitting || taskText.trim().length < 5}
-            className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
+            disabled={submitting || uploading || fetchingUrl || taskText.trim().length < 5}
+            className="ag-btn-press inline-flex shrink-0 items-center gap-2 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 hover:bg-teal-300 disabled:opacity-50"
           >
             {submitting ? (
               <>
@@ -555,7 +604,7 @@ export function MyWorkspacePage({
       ) : null}
 
       {/* Shared AgentGuard Ring right on Customer New Task (idle walkthrough or live run result) */}
-      <div ref={ringRef}>
+      <div>
         <AgentRingLiveView
           key={latestRun ? `${latestRun.execution_id}-${reviewRevision}` : "idle"}
           events={ringEvents}
@@ -625,7 +674,11 @@ export function MyWorkspacePage({
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
                 <span>
                   {latestRun.calm_message ??
-                    `Checked ${latestRun.claims_total} claims against your sources: all verified.`}
+                    (latestRun.protection_status === "fixed_and_verified"
+                      ? `Issue caught, repaired, and re-verified (${latestRun.claims_verified}/${latestRun.claims_total} claims verified).`
+                      : latestRun.claims_verified === latestRun.claims_total
+                        ? `Checked ${latestRun.claims_total} claims against your sources: all verified.`
+                        : `${latestRun.claims_verified} of ${latestRun.claims_total} claims verified.`)}
                 </span>
               </div>
               <button
@@ -679,7 +732,7 @@ export function MyWorkspacePage({
               <div className="mt-3 space-y-2.5">
                 {pendingApprovalGroups.map(({ representative: cl, claimIds }) => {
                   const latestV = latestVerifByClaim.get(cl.id);
-                  const busy = reviewingClaimId === claimIds[0];
+                  const busy = reviewingClaimId !== null;
                   return (
                     <div
                       key={cl.id}

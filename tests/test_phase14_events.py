@@ -173,3 +173,47 @@ def test_real_ring_events_emitted_and_customer_stream_token_scoped(tmp_path: Pat
         ).status_code
         == 404
     )
+
+
+def test_safe_math_fastpath_and_injection_rejection(tmp_path: Path) -> None:
+    from app.security.safe_math import extract_pure_arithmetic_task, safe_eval_arithmetic
+
+    assert extract_pure_arithmetic_task("1+2+3+3+2=") == ("1+2+3+3+2", 11.0)
+    assert safe_eval_arithmetic("(10 + 5) * 2") == 30.0
+    # Must strictly reject code injection, attribute access, and huge exponents.
+    assert safe_eval_arithmetic("__import__('os').system('id')") is None
+    assert safe_eval_arithmetic("9 ** 999") is None
+    assert safe_eval_arithmetic("1 / 0") is None
+
+    client = _build_client(tmp_path)
+    hdr = {"Authorization": f"Bearer {_jwt('p14-math', 'math@example.com')}"}
+    org_id = client.post("/auth/customer-signup-bootstrap", headers=hdr).json()["memberships"][0][
+        "org_id"
+    ]
+    resp = client.post(
+        f"/orgs/{org_id}/customer/runs",
+        headers=hdr,
+        json={"task_text": "1+2+3+3+2=", "protection_level": "standard", "sources": []},
+    )
+    assert resp.status_code == 201
+    data = resp.json()
+    assert "11" in data["answer_text"]
+    assert data["tokens_used"] == 0
+    assert data["protection_status"] == "clean"
+    assert data["claims_verified"] == data["claims_total"]
+
+
+def test_markdown_table_rows_stay_intact_without_question_splits() -> None:
+    from app.security.claim_extractor import extract_claims_rule_based
+
+    md = (
+        "| Metric / Item | Source 1 | Source 3 |\n"
+        "|---|---|---|\n"
+        "| (1) Q3 revenue | $14.8M | $99.0M |\n"
+        "| (4) Monthly churn trend | Rose or fell? |\n"
+        "What is the forecast?\n"
+    )
+    out = extract_claims_rule_based(payload={"summary": md}, default_evidence_ids=["ev-1"])
+    stmts = [c.statement for c in out.claims]
+    assert len(stmts) == 1
+    assert "$14.8M" in stmts[0] and "$99.0M" in stmts[0]

@@ -70,6 +70,15 @@ async function requestJson<T>(
 ): Promise<T> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
 
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -123,8 +132,12 @@ async function requestJson<T>(
       throw error;
     }
     if (error instanceof DOMException && error.name === "AbortError") {
+      const waitLabel =
+        timeoutMs >= 60_000
+          ? `${Math.round(timeoutMs / 60_000)} minute(s)`
+          : `${Math.round(timeoutMs / 1000)} seconds`;
       throw new ApiClientError(
-        "Request timed out after 5 minutes while waiting for the backend. Check Past Runs to see if the run finished.",
+        `Request timed out after ${waitLabel} while waiting for the backend. Please retry or check Past Runs.`,
         null,
         "timeout",
         null,
@@ -138,6 +151,7 @@ async function requestJson<T>(
     );
   } finally {
     window.clearTimeout(timeoutId);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
   }
 }
 

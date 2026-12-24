@@ -20,18 +20,32 @@ class ExecutionEvent:
     data: dict[str, Any] = field(default_factory=dict)
 
 
+_MAX_TRACKED_RUNS = 200
+
+
 class ExecutionBroker:
     """Thread-safe broker storing genuine backend run events and stop signals."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_runs: int = _MAX_TRACKED_RUNS) -> None:
         self._lock = threading.Lock()
+        self._max_runs = max_runs
         self._events: dict[str, list[ExecutionEvent]] = {}
         self._done: set[str] = set()
+        self._done_order: list[str] = []
         self._stop_signals: dict[str, threading.Event] = {}
+
+    def _evict_finished_locked(self) -> None:
+        while len(self._events) > self._max_runs and self._done_order:
+            oldest = self._done_order.pop(0)
+            if oldest in self._done:
+                self._events.pop(oldest, None)
+                self._done.discard(oldest)
+                self._stop_signals.pop(oldest, None)
 
     def register_run(self, execution_id: str) -> threading.Event:
         """Create an event buffer and cancellation Event for a run."""
         with self._lock:
+            self._evict_finished_locked()
             self._events[execution_id] = []
             self._done.discard(execution_id)
             ev = threading.Event()
@@ -72,7 +86,17 @@ class ExecutionBroker:
     def mark_done(self, execution_id: str) -> None:
         """Mark an execution stream as finished so SSE clients close cleanly."""
         with self._lock:
-            self._done.add(execution_id)
+            if execution_id not in self._done:
+                self._done.add(execution_id)
+                self._done_order.append(execution_id)
+            self._evict_finished_locked()
+
+    def evict(self, execution_id: str) -> None:
+        """Remove a deleted or finished run from in-memory broker buffers."""
+        with self._lock:
+            self._events.pop(execution_id, None)
+            self._done.discard(execution_id)
+            self._stop_signals.pop(execution_id, None)
 
     def read_since(self, execution_id: str, cursor: int) -> tuple[list[ExecutionEvent], bool]:
         """Return events at index >= cursor and whether the run has terminated."""

@@ -108,7 +108,7 @@ describe("Agent Ring reducer", () => {
     // Verification and report were surgically rerun.
     expect(state.agents.find((a) => a.role === "verification")?.everRerun).toBe(true);
     expect(state.agents.find((a) => a.role === "report")?.everRerun).toBe(true);
-    expect(state.isSimulatedLabMistake).toBe(true);
+    expect(state.isSimulatedLabMistake).toBe(false);
   });
 
   it("never triggers mistake, contain, heal, or rerun on a clean customer run", () => {

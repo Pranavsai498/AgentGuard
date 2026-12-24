@@ -38,7 +38,14 @@ def attempt_commit_write(
     payload: dict[str, Any],
 ) -> CommitBarrierResult:
     """Gate simulated external write-tools behind verified upstream claims + idempotency key."""
-    # Idempotency replay check first: never execute duplicate side effects.
+    import hashlib
+    import json
+
+    payload_sha = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+
+    # Idempotency replay check first: never execute duplicate side effects or spoof payload.
     existing = db.execute(
         select(RecoveryOperation).where(
             RecoveryOperation.org_id == org_id,
@@ -49,6 +56,20 @@ def attempt_commit_write(
         )
     ).scalar_one_or_none()
     if existing is not None:
+        prev_tool = str(existing.details.get("tool_name") or "")
+        prev_sha = str(existing.details.get("payload_sha256") or "")
+        if prev_tool != tool_name or (prev_sha and prev_sha != payload_sha):
+            return CommitBarrierResult(
+                allowed=False,
+                deduplicated=False,
+                idempotency_key=idempotency_key,
+                tool_name=tool_name,
+                blocking_claim_ids=[],
+                message=(
+                    "Idempotency key conflict: key was already committed for a different "
+                    "tool or payload."
+                ),
+            )
         return CommitBarrierResult(
             allowed=True,
             deduplicated=True,
@@ -137,6 +158,7 @@ def attempt_commit_write(
             "tool_name": tool_name,
             "simulated_external_write": True,
             "payload_keys": sorted(payload.keys()),
+            "payload_sha256": payload_sha,
             "verified_claims_count": len(claims),
         },
         latency_ms=0.0,

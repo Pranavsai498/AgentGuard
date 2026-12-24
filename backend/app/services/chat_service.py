@@ -107,6 +107,7 @@ def _build_llm_context(
             )
             .where(
                 CustomerInput.org_id == org_id,
+                CustomerInput.run_kind == "customer",
                 CustomerInput.deleted_by_customer.is_(False),
             )
             .order_by(WorkflowExecution.created_at.desc())
@@ -190,6 +191,13 @@ def _answer_with_direct_llm(
     ctx = (
         retrieve_run_context(db, org_id=org_id, execution_id=execution_id) if execution_id else None
     )
+    if execution_id and ctx is None:
+        return {
+            "content": "That run could not be found in your workspace.",
+            "citations": [],
+            "pending_action": None,
+            "injection_flagged": False,
+        }
     context_text, valid_ids = _build_llm_context(
         db=db,
         org_id=org_id,
@@ -291,17 +299,25 @@ def answer_customer_question(
         }
 
     # Check confirmation-gated action intents deterministically BEFORE calling any LLM.
-    if execution_id and any(
-        k in lowered
-        for k in (
-            "re-verify",
-            "reverify",
-            "rerun",
-            "re-run",
-            "exclude source",
-            "alternate model",
-            "another model",
-            "retry fix",
+    # Ignore pure read-only questions (ending in '?' or starting with did/how/why/what).
+    is_question = text.endswith("?") or lowered.startswith(
+        ("did ", "how ", "why ", "what ", "when ", "where ", "was ", "is ", "can you explain")
+    )
+    if (
+        execution_id
+        and not is_question
+        and any(
+            k in lowered
+            for k in (
+                "re-verify",
+                "reverify",
+                "rerun",
+                "re-run",
+                "exclude source",
+                "alternate model",
+                "another model",
+                "retry fix",
+            )
         )
     ):
         ctx_action = retrieve_run_context(db, org_id=org_id, execution_id=execution_id)
@@ -337,6 +353,9 @@ def answer_customer_question(
                 session_id=session_id,
                 action_id=action_id,
                 action_type=act,
+                execution_id=execution_id,
+                user_id=user_id,
+                params=params,
             )
             return {
                 "content": (

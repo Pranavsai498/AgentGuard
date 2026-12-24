@@ -123,7 +123,10 @@ def list_chat_sessions(
     rows = (
         db.execute(
             select(ChatSession)
-            .where(ChatSession.org_id == principal.org_id)
+            .where(
+                ChatSession.org_id == principal.org_id,
+                ChatSession.user_id == principal.user.user_id,
+            )
             .order_by(ChatSession.created_at.desc())
             .limit(50)
         )
@@ -152,10 +155,12 @@ def list_chat_messages(
     principal: Annotated[OrgPrincipal, Depends(require_org_role(*_CHAT_ROLES))],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[ChatMessageResponse]:
-    """Fetch messages verifying strict org_id ownership."""
+    """Fetch messages verifying strict org_id and user_id ownership."""
     sess = db.execute(
         select(ChatSession).where(
-            ChatSession.id == session_id, ChatSession.org_id == principal.org_id
+            ChatSession.id == session_id,
+            ChatSession.org_id == principal.org_id,
+            ChatSession.user_id == principal.user.user_id,
         )
     ).scalar_one_or_none()
     if sess is None:
@@ -165,6 +170,7 @@ def list_chat_messages(
             select(ChatMessage)
             .where(ChatMessage.session_id == session_id, ChatMessage.org_id == principal.org_id)
             .order_by(ChatMessage.created_at.asc())
+            .limit(200)
         )
         .scalars()
         .all()
@@ -187,19 +193,23 @@ def send_chat_message(
     """Scan input for prompt injection, answer strictly from stored run data, and persist."""
     sess = db.execute(
         select(ChatSession).where(
-            ChatSession.id == session_id, ChatSession.org_id == principal.org_id
+            ChatSession.id == session_id,
+            ChatSession.org_id == principal.org_id,
+            ChatSession.user_id == principal.user.user_id,
         )
     ).scalar_one_or_none()
     if sess is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found.")
 
-    # Enforce per-session chat rate limit (max 20 user messages per 60s window).
+    # Enforce per-user chat rate limit across ALL sessions (max 20 user messages per 60s).
     cutoff = datetime.now(UTC) - timedelta(seconds=60)
     recent_count = len(
         db.execute(
-            select(ChatMessage.id).where(
+            select(ChatMessage.id)
+            .join(ChatSession, ChatSession.id == ChatMessage.session_id)
+            .where(
                 ChatMessage.org_id == principal.org_id,
-                ChatMessage.session_id == session_id,
+                ChatSession.user_id == principal.user.user_id,
                 ChatMessage.role == "user",
                 ChatMessage.created_at >= cutoff,
             )
@@ -268,13 +278,25 @@ def confirm_chat_action(
     db: Annotated[Session, Depends(get_db)],
 ) -> ChatMessageResponse:
     """Verify HMAC confirmation token and run the whitelisted action."""
-    msg = db.execute(
-        select(ChatMessage).where(
-            ChatMessage.id == body.message_id,
-            ChatMessage.session_id == session_id,
-            ChatMessage.org_id == principal.org_id,
+    sess = db.execute(
+        select(ChatSession).where(
+            ChatSession.id == session_id,
+            ChatSession.org_id == principal.org_id,
+            ChatSession.user_id == principal.user.user_id,
         )
     ).scalar_one_or_none()
+    if sess is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found.")
+
+    msg_stmt = select(ChatMessage).where(
+        ChatMessage.id == body.message_id,
+        ChatMessage.session_id == session_id,
+        ChatMessage.org_id == principal.org_id,
+    )
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        msg_stmt = msg_stmt.with_for_update()
+    msg = db.execute(msg_stmt).scalar_one_or_none()
     if msg is None or not isinstance(msg.pending_action, dict):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Pending action not found."
@@ -284,8 +306,14 @@ def confirm_chat_action(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Action is no longer pending."
         )
+    exec_id_val = str(pa.get("execution_id") or "")
+    if not exec_id_val:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Pending action missing execution_id."
+        )
 
     settings: Settings = request.app.state.settings
+    params_dict = dict(pa.get("params") or {})
     if not verify_confirmation_token(
         settings=settings,
         org_id=principal.org_id,
@@ -293,6 +321,9 @@ def confirm_chat_action(
         action_id=body.action_id,
         action_type=str(pa.get("action_type", "")),
         provided_token=body.confirmation_token,
+        execution_id=exec_id_val,
+        user_id=principal.user.user_id,
+        params=params_dict,
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -306,9 +337,9 @@ def confirm_chat_action(
             org_id=principal.org_id,
             user_id=principal.user.user_id,
             actor_role=principal.role.value,
-            execution_id=str(pa["execution_id"]),
+            execution_id=exec_id_val,
             action_type=str(pa["action_type"]),
-            params=dict(pa.get("params") or {}),
+            params=params_dict,
             settings=settings,
             tier2_verifier=tier2,
             mode=settings.app_mode,
@@ -316,7 +347,7 @@ def confirm_chat_action(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    pa["status"] = "executed"
+    pa["status"] = str(outcome.get("status", "executed"))
     pa["result"] = outcome["detail"]
     pa.pop("confirmation_token", None)
     msg.pending_action = pa

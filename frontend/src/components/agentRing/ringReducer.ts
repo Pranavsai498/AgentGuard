@@ -425,15 +425,24 @@ export function reduceRingEvent(state: RingState, event: RingEvent): RingState {
     case "reverified": {
       const role = rawRole || agentOrder[0];
       const ok = Boolean(d.verified);
+      const isHumanReview = Boolean(d.human_review);
+      const runStillFlagged = Boolean(d.still_flagged);
       const beforeText = typeof d.before_text === "string" ? d.before_text : null;
       const afterText = typeof d.after_text === "string" ? d.after_text : null;
       repairBeamRole = null;
       if (ok) {
         hasAnyHeal = true;
-        coreState = "clean";
-        tone = "good";
+        coreState = runStillFlagged ? "checking" : "clean";
+        tone = runStillFlagged ? "warn" : "good";
         agents = agents.map((a) => {
-          if (a.role === role || a.status === "rerun" || a.status === "healing" || a.status === "contained" || a.status === "affected") {
+          const shouldHeal = runStillFlagged
+            ? a.role === role
+            : a.role === role ||
+              a.status === "rerun" ||
+              a.status === "healing" ||
+              a.status === "contained" ||
+              a.status === "affected";
+          if (shouldHeal) {
             return {
               ...a,
               status: "healed",
@@ -444,8 +453,22 @@ export function reduceRingEvent(state: RingState, event: RingEvent): RingState {
           }
           return a;
         });
-        caption = `Healed and re-verified! Shield bubble dissolved and trust ring recovered.`;
+        caption = runStillFlagged
+          ? `${formatRoleTitle(role)} claim verified; other items still await review.`
+          : `Healed and re-verified! Shield bubble dissolved and trust ring recovered.`;
         timelineMessage = `Re-verification passed — ${formatRoleTitle(role)} healed.`;
+      } else if (isHumanReview) {
+        coreState = "alert";
+        tone = "bad";
+        agents = patchAgent(agents, role, (a) => ({
+          ...a,
+          status: "mistake_detected",
+          trustScore: Math.min(a.trustScore, 0.35),
+          beforeText: beforeText ?? a.beforeText,
+          afterText: afterText ?? a.afterText,
+        }));
+        caption = `Human reviewer rejected a claim on ${formatRoleTitle(role)}.`;
+        timelineMessage = `Human rejected claim on ${formatRoleTitle(role)}.`;
       } else {
         coreState = "checking";
         tone = "warn";
@@ -468,18 +491,21 @@ export function reduceRingEvent(state: RingState, event: RingEvent): RingState {
       const protectionStatus = typeof d.protection_status === "string" ? d.protection_status : "clean";
       const isClean = protectionStatus === "clean" || protectionStatus === "verified";
       const isFixed = protectionStatus === "fixed_and_verified";
-      if (isClean && !hasAnyMistake) {
+      const hasPendingOrProvisional = agents.some(
+        (a) => a.status === "needs_review" || a.status === "provisional",
+      );
+      if (isClean && !hasAnyMistake && !hasPendingOrProvisional) {
         cleanWaveActive = true;
         coreState = "clean";
         tone = "good";
         agents = agents.map((a) => ({
           ...a,
-          status: a.status === "needs_review" ? "needs_review" : "verified",
-          trustScore: a.status === "needs_review" ? a.trustScore : Math.max(a.trustScore, 0.9),
+          status: "verified",
+          trustScore: Math.max(a.trustScore, 0.9),
         }));
         caption = "All checks passed — calm green wave confirms every agent stayed verified.";
         timelineMessage = "Run completed cleanly.";
-      } else if (isFixed) {
+      } else if (isFixed && !hasPendingOrProvisional) {
         coreState = "clean";
         tone = "heal";
         caption = "Run completed — mistake contained, repaired from source, and re-verified.";
@@ -658,7 +684,8 @@ export function buildEventsFromCustomerRun(run: CustomerRunDetailResponse): Ring
     });
   }
 
-  // Replay human review approvals/rejections so the ring updates live after review.
+  // Replay human review approvals/rejections accurately (distinguish rejection from provisional).
+  const stillFlagged = run.claims_flagged > 0;
   for (const cl of run.claims) {
     const humanReviews = (verifsByClaim.get(cl.id) ?? []).filter(
       (v) => v.tier === "human_review",
@@ -668,6 +695,8 @@ export function buildEventsFromCustomerRun(run: CustomerRunDetailResponse): Ring
       push("reverified", {
         agent_role: cl.origin_agent,
         verified: latestHuman.status === "verified",
+        human_review: true,
+        still_flagged: stillFlagged,
         before_text: cl.statement,
         after_text:
           latestHuman.status === "verified"
@@ -687,16 +716,19 @@ export function buildEventsFromCustomerRun(run: CustomerRunDetailResponse): Ring
           : run.protection_status === "provisional"
             ? "provisional"
             : "needs_review";
-  const problemsFound = run.incident ? 1 : run.claims_flagged;
-  const problemsFixed = run.incident?.final_status === "fixed_and_verified" ? 1 : 0;
+  const problemsFound = Math.max(run.incident ? 1 : 0, run.claims_flagged);
+  const problemsFixed =
+    run.incident?.final_status === "fixed_and_verified" && run.claims_flagged === 0 ? 1 : 0;
   const preserved = run.incident?.preserved_steps ?? run.steps.map((s) => s.agent_role);
   const rerunSteps = run.incident?.rerun_steps ?? [];
   const sentence =
-    problemsFound === 0
-      ? `Checked ${run.claims_total} claim(s) against your sources — every claim passed with zero errors.`
-      : problemsFixed > 0
-        ? `Caught ${problemsFound} issue(s), preserved ${preserved.length} unaffected step(s), repaired from your source, and re-verified.`
-        : `Flagged ${problemsFound} item(s) for honest human review — no uncertain claim was marked verified.`;
+    run.claims_total === 0
+      ? "No verifiable claims were extracted from this run."
+      : problemsFound === 0
+        ? `Checked ${run.claims_total} claim(s) against your sources — every claim passed with zero errors.`
+        : problemsFixed > 0
+          ? `Caught ${problemsFound} issue(s), preserved ${preserved.length} unaffected step(s), repaired from your source, and re-verified.`
+          : `Flagged ${problemsFound} item(s) for honest human review — no uncertain claim was marked verified.`;
 
   push("run_completed", {
     protection_status: run.protection_status,
@@ -757,7 +789,7 @@ export function buildEventsFromLabDemo(demo: SplitScreenDemoResponse): RingEvent
       status: "rejected",
       statement: demo.agent_draft.slice(0, 160),
       evidence_snippet: demo.source_text.slice(0, 240),
-      simulated: true,
+      simulated: false,
     });
     push("root_cause_found", {
       root_agent: "analysis",
@@ -765,7 +797,7 @@ export function buildEventsFromLabDemo(demo: SplitScreenDemoResponse): RingEvent
       affected_agents: demo.right_rerun_agents.filter((r) => r !== "analysis"),
       preserved_agents: demo.right_preserved_agents,
       evidence_summary: "Agent draft did not match the trusted source text.",
-      simulated: true,
+      simulated: false,
     });
     push("fix_attempt", {
       step: 2,
@@ -826,8 +858,8 @@ export function buildEventsFromLabDemo(demo: SplitScreenDemoResponse): RingEvent
         : "clean",
       sentence: demo.right_detected
         ? demo.right_healed
-          ? "Lab demo caught the mismatch, preserved Research untouched, and healed the draft from your source."
-          : "Lab demo caught the unsupported statement and softened it without guessing."
+          ? `Caught the mismatch, preserved ${demo.right_preserved_agents.join(", ") || "other steps"}, and re-grounded the draft from your source.`
+          : "Caught the unsupported statement and softened it without guessing."
         : "Draft matched your trusted source cleanly — no problems found.",
     } satisfies RingSummary,
   });

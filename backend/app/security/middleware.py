@@ -31,7 +31,7 @@ def _get_header(scope: Scope, target: bytes) -> str | None:
     return None
 
 
-class _PayloadTooLargeError(Exception):
+class _PayloadTooLargeError(BaseException):
     """Raised internally when a streamed HTTP request body exceeds the configured limit."""
 
 
@@ -97,9 +97,8 @@ class MaxBodySizeMiddleware:
 
         content_length_raw = _get_header(scope, b"content-length")
         if content_length_raw is not None:
-            try:
-                content_length = int(content_length_raw)
-            except ValueError:
+            stripped_len = content_length_raw.strip()
+            if not (stripped_len.isascii() and stripped_len.isdigit()):
                 await self._send_json_error(
                     send,
                     status_code=400,
@@ -107,14 +106,7 @@ class MaxBodySizeMiddleware:
                     message="Invalid Content-Length header.",
                 )
                 return
-            if content_length < 0:
-                await self._send_json_error(
-                    send,
-                    status_code=400,
-                    code="invalid_content_length",
-                    message="Invalid Content-Length header.",
-                )
-                return
+            content_length = int(stripped_len)
             if content_length > self.max_body_bytes:
                 await self._send_json_error(
                     send,
@@ -125,6 +117,13 @@ class MaxBodySizeMiddleware:
                 return
 
         bytes_seen = 0
+        response_started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
 
         async def guarded_receive() -> Message:
             nonlocal bytes_seen
@@ -137,14 +136,15 @@ class MaxBodySizeMiddleware:
             return message
 
         try:
-            await self.app(scope, guarded_receive, send)
+            await self.app(scope, guarded_receive, tracking_send)
         except _PayloadTooLargeError:
-            await self._send_json_error(
-                send,
-                status_code=413,
-                code="payload_too_large",
-                message=f"Request body exceeds limit of {self.max_body_bytes} bytes.",
-            )
+            if not response_started:
+                await self._send_json_error(
+                    send,
+                    status_code=413,
+                    code="payload_too_large",
+                    message=f"Request body exceeds limit of {self.max_body_bytes} bytes.",
+                )
 
     @staticmethod
     async def _send_json_error(

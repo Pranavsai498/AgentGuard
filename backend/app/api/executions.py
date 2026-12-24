@@ -455,13 +455,22 @@ def delete_lab_execution(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found.")
 
-    linked_customer = db.execute(
-        select(CustomerInput.id).where(CustomerInput.workflow_execution_id == execution_id)
-    ).scalar_one_or_none()
+    linked_customer = (
+        db.execute(
+            select(CustomerInput.id).where(CustomerInput.workflow_execution_id == execution_id)
+        )
+        .scalars()
+        .first()
+    )
     if linked_customer is not None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Lab execution not found (delete customer runs from Customer Past Runs).",
+        )
+    if row.status in {"pending", "running"}:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete an active execution while it is still running.",
         )
 
     for model in (
@@ -688,7 +697,7 @@ async def stream_execution_events(
     """Authenticate short-lived token and stream genuine backend events over SSE."""
     token_svc: StreamTokenService = request.app.state.stream_tokens
     try:
-        token_svc.verify(stream_token, expected_execution_id=execution_id)
+        stream_claims = token_svc.verify(stream_token, expected_execution_id=execution_id)
     except StreamTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -711,6 +720,8 @@ async def stream_execution_events(
             if events:
                 idle_ticks = 0
                 for ev in events:
+                    if ev.org_id != stream_claims.org_id:
+                        continue
                     payload = json.dumps(
                         {
                             "seq": ev.seq,

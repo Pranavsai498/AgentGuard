@@ -127,60 +127,101 @@ def _run_split_screen(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="LIVE mode blocked while LOCAL_ONLY_MODE=true.",
         )
+    if settings.global_kill_switch:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="GLOBAL_KILL_SWITCH is active.",
+        )
 
-    # LEFT: Unprotected delivers the agent draft without verifying against source_text.
-    t_left = time.perf_counter()
-    left_ms = round((time.perf_counter() - t_left) * 1000.0, 2)
+    # LEFT: Unprotected delivers the raw agent draft with zero verification pass.
+    left_ms = 0.0
 
-    # RIGHT: AgentGuard extracts claims and verifies them strictly against source_text.
+    # RIGHT: AgentGuard scans full draft and verifies ALL extracted claims against source_text.
     t_right = time.perf_counter()
     ev_map = {"src-1": req.source_text}
     extracted = extract_claims_rule_based(
         payload={"summary": req.agent_draft},
         default_evidence_ids=["src-1"],
     )
-    claim_item = extracted.claims[0] if extracted.claims else None
-    statement = claim_item.statement if claim_item else req.agent_draft
-    nums = list(claim_item.numeric_values) if claim_item else []
+    claims_to_check = extracted.claims or []
+    is_live = req.mode == RuntimeMode.LIVE
+    mismatch = False
+    reason = "All extracted claims matched your source document."
+    flagged_statement = req.agent_draft
+    t2_tokens = 0
 
-    t1_res, _backend = tier1.verify_claim(
-        run_id=f"verify-{req.seed}",
-        claim_id="verify-c1",
-        statement=statement,
-        numeric_values=nums,
-        evidence_ids=["src-1"],
-        evidence_map=ev_map,
-    )
-    if t1_res.status == VerificationOutcome.VERIFIED:
-        mismatch = False
-        reason = "All extracted claims matched your source document."
-    elif t1_res.status in {
-        VerificationOutcome.REJECTED,
-        VerificationOutcome.INSUFFICIENT_EVIDENCE,
-    }:
-        mismatch = True
-        reason = t1_res.rationale
-    else:
-        is_live = req.mode == RuntimeMode.LIVE
-        t2_out = tier2.verify_flagged_claim(
+    if not claims_to_check:
+        t1_res, _backend = tier1.verify_claim(
             run_id=f"verify-{req.seed}",
             claim_id="verify-c1",
-            statement=statement,
-            numeric_values=nums,
+            statement=req.agent_draft,
+            numeric_values=[],
             evidence_ids=["src-1"],
             evidence_map=ev_map,
-            producer_model=(settings.llm_default_model if is_live else "mock/deterministic-v1"),
-            verifier_model=(
-                settings.llm_verifier_model if is_live else "mock/independent-evidence-verifier-v1"
-            ),
-            mode=req.mode,
-            seed=req.seed,
-            budget=(
-                RunBudgetTracker(token_budget=2000, time_limit_seconds=30.0) if is_live else None
-            ),
         )
-        mismatch = t2_out.result.status != VerificationOutcome.VERIFIED
-        reason = t2_out.result.rationale
+        if t1_res.status != VerificationOutcome.VERIFIED:
+            mismatch = True
+            reason = t1_res.rationale
+    else:
+        for idx, claim_item in enumerate(claims_to_check):
+            cid = f"verify-c{idx + 1}"
+            t1_res, _backend = tier1.verify_claim(
+                run_id=f"verify-{req.seed}",
+                claim_id=cid,
+                statement=claim_item.statement,
+                numeric_values=list(claim_item.numeric_values),
+                evidence_ids=["src-1"],
+                evidence_map=ev_map,
+            )
+            if t1_res.status == VerificationOutcome.VERIFIED:
+                continue
+            if t1_res.status in {
+                VerificationOutcome.REJECTED,
+                VerificationOutcome.INSUFFICIENT_EVIDENCE,
+            }:
+                mismatch = True
+                flagged_statement = claim_item.statement
+                reason = t1_res.rationale
+                break
+            try:
+                t2_out = tier2.verify_flagged_claim(
+                    run_id=f"verify-{req.seed}",
+                    claim_id=cid,
+                    statement=claim_item.statement,
+                    numeric_values=list(claim_item.numeric_values),
+                    evidence_ids=["src-1"],
+                    evidence_map=ev_map,
+                    producer_model=(
+                        settings.llm_default_model if is_live else "mock/deterministic-v1"
+                    ),
+                    verifier_model=(
+                        settings.llm_verifier_model
+                        if is_live
+                        else "mock/independent-evidence-verifier-v1"
+                    ),
+                    mode=req.mode,
+                    seed=req.seed,
+                    budget=(
+                        RunBudgetTracker(token_budget=2000, time_limit_seconds=30.0)
+                        if is_live
+                        else None
+                    ),
+                )
+            except Exception as exc:
+                from app.services.tier2_verifier import IndependentVerifierError
+
+                if isinstance(exc, IndependentVerifierError):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                    ) from exc
+                raise
+            t2_tokens += t2_out.result.tokens_used
+            if t2_out.result.status != VerificationOutcome.VERIFIED:
+                mismatch = True
+                flagged_statement = claim_item.statement
+                reason = t2_out.result.rationale
+                break
+    statement = flagged_statement
 
     healed_output = req.agent_draft
     grounded_fix = False
@@ -507,7 +548,7 @@ def split_screen_org(
     body: SplitScreenDemoRequest,
     principal: Annotated[
         OrgPrincipal,
-        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST, OrgRole.VIEWER)),
+        Depends(require_org_role(OrgRole.ADMIN, OrgRole.ANALYST)),
     ],
     db: Annotated[Session, Depends(get_db)],
 ) -> SplitScreenDemoResponse:
@@ -619,9 +660,9 @@ def get_org_overview(
     )
     flagged_verifs = (
         db.scalar(
-            select(func.count(VerificationResultRecord.id)).where(
-                VerificationResultRecord.org_id == org_id,
-                VerificationResultRecord.status != "verified",
+            select(func.count(Claim.id)).where(
+                Claim.org_id == org_id,
+                Claim.verification_status != "verified",
             )
         )
         or 0

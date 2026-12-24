@@ -39,8 +39,8 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"eyJ[0-9A-Za-z\-_]{10,}\.[0-9A-Za-z\-_]{10,}\.[0-9A-Za-z\-_]{10,}"),
     re.compile(r"(?i)(://[^:/\s]+:)([^@/\s]+)(@)"),
     re.compile(
-        r"(?i)((?:api[_-]?key|password|passwd|secret|access[_-]?token|service[_-]?role[_-]?key|"
-        r"supabase[_-]?jwt[_-]?secret)\s*[:=]\s*[\"']?)([^\s\"',;}]+)"
+        r"(?i)((?:api[_-]?key|password|passwd|secret|access[_-]?token|stream[_-]?token|"
+        r"service[_-]?role[_-]?key|supabase[_-]?jwt[_-]?secret)\s*[:=]\s*[\"']?)([^\s\"',;&}]+)"
     ),
 )
 
@@ -111,7 +111,11 @@ def redact_value(value: Any, exact_secrets: tuple[str, ...] = ()) -> Any:
         return [redact_value(item, exact_secrets) for item in value]
     if isinstance(value, tuple):
         return tuple(redact_value(item, exact_secrets) for item in value)
-    return value
+    if isinstance(value, (set, frozenset)):
+        return [redact_value(item, exact_secrets) for item in value]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return redact_text(str(value), exact_secrets)
 
 
 class SecretRedactionFilter(logging.Filter):

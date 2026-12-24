@@ -1,5 +1,5 @@
 import { MessageSquareText, Send, ShieldCheck } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ApiClientError,
   confirmChatAction,
@@ -40,39 +40,51 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const orgId = auth.selectedOrg?.org_id ?? null;
+  const ctxKeyRef = useRef(`${orgId ?? ""}:${executionId ?? ""}`);
+  ctxKeyRef.current = `${orgId ?? ""}:${executionId ?? ""}`;
+
   const ensureSession = useCallback(async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return null;
+    if (!auth.accessToken || !orgId) return null;
     if (sessionId) return sessionId;
-    const sess = await createChatSession(auth.accessToken, auth.selectedOrg.org_id, {
+    const expectedKey = ctxKeyRef.current;
+    const sess = await createChatSession(auth.accessToken, orgId, {
       workflow_execution_id: executionId,
       title: executionId ? `Run ${executionId.slice(0, 8)}` : "Global Workspace Chat",
     });
+    if (ctxKeyRef.current !== expectedKey) return null;
     setSessionId(sess.id);
-    const existing = await listChatMessages(auth.accessToken, auth.selectedOrg.org_id, sess.id);
+    const existing = await listChatMessages(auth.accessToken, orgId, sess.id);
+    if (ctxKeyRef.current !== expectedKey) return null;
     setMessages(existing);
     return sess.id;
-  }, [auth.accessToken, auth.selectedOrg, executionId, sessionId]);
+  }, [auth.accessToken, executionId, orgId, sessionId]);
 
   useEffect(() => {
     setSessionId(null);
     setMessages([]);
+    setDraft("");
     setError(null);
-  }, [executionId]);
+    setSending(false);
+  }, [executionId, orgId]);
 
   const handleSend = async (content: string) => {
-    if (!auth.accessToken || !auth.selectedOrg || !content.trim()) return;
+    if (sending || !auth.accessToken || !orgId || !content.trim()) return;
+    const expectedKey = ctxKeyRef.current;
     setSending(true);
     setError(null);
     try {
       const sid = await ensureSession();
-      if (!sid) return;
-      const pair = await sendChatMessage(auth.accessToken, auth.selectedOrg.org_id, sid, content);
+      if (!sid || ctxKeyRef.current !== expectedKey) return;
+      const pair = await sendChatMessage(auth.accessToken, orgId, sid, content);
+      if (ctxKeyRef.current !== expectedKey) return;
       setMessages((prev) => [...prev, ...pair]);
       setDraft("");
     } catch (err: unknown) {
+      if (ctxKeyRef.current !== expectedKey) return;
       setError(err instanceof ApiClientError ? err.message : "Could not send message.");
     } finally {
-      setSending(false);
+      if (ctxKeyRef.current === expectedKey) setSending(false);
     }
   };
 
@@ -103,10 +115,11 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
           confirmation_token: msg.pending_action.confirmation_token,
         },
       );
+      const nextStatus = resultMsg.pending_action?.status ?? "executed";
       setMessages((prev) => [
         ...prev.map((m) =>
           m.id === msg.id && m.pending_action
-            ? { ...m, pending_action: { ...m.pending_action, status: "executed" } }
+            ? { ...m, pending_action: { ...m.pending_action, status: nextStatus } }
             : m,
         ),
         resultMsg,
@@ -203,10 +216,11 @@ export function RunChatPanel({ executionId, title = "Ask AI" }: RunChatPanelProp
         <input
           type="text"
           maxLength={1500}
+          disabled={sending}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder="Ask about AgentGuard, your runs, claims, fixes, or anything else..."
-          className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
+          className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none disabled:opacity-60"
         />
         <button
           type="submit"

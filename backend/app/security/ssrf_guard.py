@@ -77,7 +77,8 @@ def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
     return (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
@@ -91,11 +92,16 @@ def validate_public_url(url: str, *, resolve_dns: bool = True) -> str:
     cleaned = url.strip()
     if not cleaned or len(cleaned) > MAX_URL_LENGTH:
         raise SsrfBlockedError("URL must be non-empty and at most 2048 characters.")
+    if any(ch in cleaned for ch in ("\\", "\r", "\n", "\t", " ")):
+        raise SsrfBlockedError("URL contains disallowed control or whitespace characters.")
     parsed = urlparse(cleaned)
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
         raise SsrfBlockedError("Only http and https URLs are permitted.")
     if parsed.username or parsed.password:
         raise SsrfBlockedError("URLs with embedded credentials are forbidden.")
+    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    if port not in {80, 443}:
+        raise SsrfBlockedError("Only standard HTTP(S) ports 80 and 443 are permitted.")
     hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname:
         raise SsrfBlockedError("URL must include a valid hostname.")
@@ -175,7 +181,12 @@ def fetch_url_safely(
     current = validate_public_url(url, resolve_dns=resolve_dns)
     timeout = httpx.Timeout(timeout_seconds)
 
-    with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport) as client:
+    with httpx.Client(
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
+        transport=transport,
+    ) as client:
         for _hop in range(max_redirects + 1):
             with client.stream(
                 "GET",

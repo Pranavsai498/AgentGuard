@@ -11,7 +11,26 @@ from dataclasses import dataclass, field
 
 from app.services.planner_router import RunPlanSchema, detect_requested_output
 
-_NUM_RE = re.compile(r"(?:\$|€|£)?-?\d+(?:[.,]\d+)?%?")
+_NUM_RE = re.compile(r"(?:\$|€|£)?-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?")
+_PERIOD_TOKEN_RE = re.compile(
+    r"\b(?:q[1-4]|fy\d{2,4}|20\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b", re.I
+)
+
+
+def _normalize_num_token(raw: str) -> float | None:
+    cleaned = (
+        raw.replace("$", "").replace("€", "").replace("£", "").replace(",", "").replace("%", "")
+    )
+    try:
+        return float(cleaned)
+    except ValueError:
+        return None
+
+
+def _period_tokens(text: str) -> set[str]:
+    return {m.group(0).lower() for m in _PERIOD_TOKEN_RE.finditer(text)}
+
+
 _ENTITY_RE = re.compile(r"\b([A-Z][A-Za-z0-9]{1,}(?:\s+[A-Z][A-Za-z0-9]+){0,2})\b")
 _STOP_ENTITIES = frozenset(
     {
@@ -35,6 +54,15 @@ _STOP_ENTITIES = frozenset(
         "Include",
         "Please",
         "Explain",
+        "Find",
+        "Tell",
+        "Calculate",
+        "Audit",
+        "According",
+        "Verify",
+        "Report",
+        "Follow",
+        "Flag",
     }
 )
 _CONSTRAINT_PATTERNS = (
@@ -209,29 +237,34 @@ def check_plan_alignment(
 
 
 def _metric_topic_words(text: str) -> set[str]:
-    return {tok for tok in re.findall(r"[a-z]{3,}", text.lower()) if tok not in _STOP_WORDS}
+    return {tok for tok in re.findall(r"[a-z0-9]{2,}", text.lower()) if tok not in _STOP_WORDS}
 
 
 def detect_source_conflicts(source_texts: list[tuple[str, str]]) -> list[MistakeFinding]:
     """Detect conflicting numeric facts across multiple customer sources (evidence-backed)."""
     findings: list[MistakeFinding] = []
-    facts: list[tuple[str, str, set[str], list[str]]] = []
+    facts: list[tuple[str, str, set[str], list[str], set[float], set[str]]] = []
     for label, text in source_texts:
         for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", text):
             sent = " ".join(raw_sent.split()).strip()
             nums = _NUM_RE.findall(sent)
-            if nums and len(sent) >= 10:
-                facts.append((label, sent, _metric_topic_words(sent), nums))
+            norm_nums = {v for n in nums if (v := _normalize_num_token(n)) is not None}
+            if nums and norm_nums and len(sent) >= 10:
+                facts.append(
+                    (label, sent, _metric_topic_words(sent), nums, norm_nums, _period_tokens(sent))
+                )
 
     for i in range(len(facts)):
-        label_a, sent_a, words_a, nums_a = facts[i]
+        label_a, sent_a, words_a, nums_a, norm_a, periods_a = facts[i]
         for j in range(i + 1, len(facts)):
-            label_b, sent_b, words_b, nums_b = facts[j]
+            label_b, sent_b, words_b, nums_b, norm_b, periods_b = facts[j]
             if label_a == label_b:
                 continue
+            # Different explicit periods (e.g., Q2 vs Q3 or 2025 vs 2026) are not conflicts.
+            if periods_a and periods_b and periods_a != periods_b:
+                continue
             shared = words_a.intersection(words_b)
-            if len(shared) >= 2 and set(nums_a) != set(nums_b):
-                # Require matching number count/units style or overlapping key noun
+            if len(shared) >= 3 and norm_a != norm_b:
                 findings.append(
                     MistakeFinding(
                         kind="contradiction",
@@ -262,9 +295,13 @@ def detect_cross_claim_contradictions(
         if not nums_a:
             continue
         words_a = _metric_topic_words(text_a)
+        periods_a = _period_tokens(text_a)
         for j in range(i + 1, len(claims)):
             id_b, agent_b, text_b, nums_b = claims[j]
             if not nums_b:
+                continue
+            periods_b = _period_tokens(text_b)
+            if periods_a and periods_b and periods_a != periods_b:
                 continue
             words_b = _metric_topic_words(text_b)
             shared = words_a.intersection(words_b)
@@ -272,7 +309,7 @@ def detect_cross_claim_contradictions(
             set_b = set(nums_b)
             # Adding extra numbers (subset/superset) is elaboration, not contradiction.
             if (
-                len(shared) >= 2
+                len(shared) >= 3
                 and set_a != set_b
                 and not set_a.issubset(set_b)
                 and not set_b.issubset(set_a)

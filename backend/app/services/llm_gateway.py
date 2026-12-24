@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -134,14 +135,24 @@ class RunBudgetTracker:
             raise BudgetExceededError(f"Run exceeded token budget ({current}/{self.token_budget}).")
 
 
-def compute_cache_key(*, model: str, system_prompt: str, user_prompt: str, seed: int) -> str:
-    """Compute a deterministic SHA-256 cache key for (model, prompt, seed)."""
+def compute_cache_key(
+    *,
+    model: str,
+    system_prompt: str,
+    user_prompt: str,
+    seed: int,
+    schema_hash: str = "",
+    max_tokens: int | None = None,
+) -> str:
+    """Compute a deterministic SHA-256 cache key for (model, prompt, seed, schema, max_tokens)."""
     canonical = json.dumps(
         {
             "model": model.strip(),
             "system": system_prompt,
             "prompt": user_prompt,
             "seed": seed,
+            "schema_hash": schema_hash,
+            "max_tokens": max_tokens,
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -170,7 +181,7 @@ class ResponseCache:
         self._cache_path = cache_path
         if cache_path is not None:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(cache_path) as conn:
+            with closing(sqlite3.connect(cache_path)) as conn:
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS llm_cache (
@@ -192,7 +203,7 @@ class ResponseCache:
                 return self._memory[key]
             if self._cache_path is None:
                 return None
-            with sqlite3.connect(self._cache_path) as conn:
+            with closing(sqlite3.connect(self._cache_path)) as conn:
                 row = conn.execute(
                     "SELECT model, raw_text, prompt_tokens, completion_tokens, total_tokens "
                     "FROM llm_cache WHERE cache_key = ?",
@@ -216,7 +227,7 @@ class ResponseCache:
             self._memory[key] = value
             if self._cache_path is None:
                 return
-            with sqlite3.connect(self._cache_path) as conn:
+            with closing(sqlite3.connect(self._cache_path)) as conn:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO llm_cache
@@ -246,17 +257,38 @@ def _extract_json_text(raw: str) -> str:
 
 def _is_billing_exhausted_error(exc: Exception) -> bool:
     msg = str(exc).lower()
-    return any(
-        marker in msg
-        for marker in (
+    # Hard billing / zero-credit markers take priority over URL/endpoint strings.
+    if any(
+        hard in msg
+        for hard in (
             "no credits remaining",
             "insufficient_quota",
-            "exceeded your current quota",
             "credit balance is too low",
             "billing hard limit",
             "add credits to continue",
+            "limit: 0",
         )
-    )
+    ):
+        return True
+    # Gemini per-minute / free-tier HTTP 429 errors often say "exceeded your current quota";
+    # treat those as retryable rate limits when explicit per-minute/retry hints are present.
+    if any(
+        rl_hint in msg
+        for rl_hint in (
+            "per minute",
+            "per-minute",
+            "retrydelay",
+            "retry in ",
+            "requests per",
+            "tokens per",
+            "rate_limit",
+            "ratelimit",
+            " rpm",
+            " tpm",
+        )
+    ):
+        return False
+    return "exceeded your current quota" in msg
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
@@ -273,10 +305,19 @@ def _is_rate_limit_error(exc: Exception) -> bool:
 
 
 def _is_transient_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    if status_code in {408, 500, 502, 503, 504, 529}:
+        return True
     name = type(exc).__name__.lower()
     return any(
         token in name
-        for token in ("timeout", "apiconnection", "serviceunavailable", "internalserver")
+        for token in (
+            "timeout",
+            "apiconnection",
+            "connecterror",
+            "serviceunavailable",
+            "internalserver",
+        )
     )
 
 
@@ -329,7 +370,7 @@ class LiteLLMGateway:
         cache: ResponseCache | None = None,
         completion_fn: CompletionFn | None = None,
         call_timeout_seconds: float = 30.0,
-        backoff_base_seconds: float = 0.25,
+        backoff_base_seconds: float = 0.6,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
@@ -350,10 +391,17 @@ class LiteLLMGateway:
         elif lowered.startswith(("anthropic/", "claude")):
             provider, secret = "anthropic", self._settings.anthropic_api_key
         else:
-            provider, secret = (
-                self._settings.llm_default_provider.lower(),
-                (self._settings.gemini_api_key),
-            )
+            provider = self._settings.llm_default_provider.lower()
+            if provider in {"gemini", "google"}:
+                secret = self._settings.gemini_api_key
+            elif provider == "openai":
+                secret = self._settings.openai_api_key
+            elif provider in {"anthropic", "claude"}:
+                secret = self._settings.anthropic_api_key
+            else:
+                raise MissingCredentialsError(
+                    f"Unsupported LLM provider '{provider}' for model '{model}'."
+                )
 
         if secret is None:
             raise MissingCredentialsError(
@@ -379,6 +427,8 @@ class LiteLLMGateway:
         budget: RunBudgetTracker,
         max_retries: int = 2,
         max_schema_retries: int = 1,
+        max_tokens: int | None = None,
+        fallback_models: tuple[str, ...] = (),
     ) -> GatewayResult[TModel]:
         """Call LiteLLM (or replay cache) and validate JSON strictly with Pydantic."""
         if self._settings.local_only_mode:
@@ -388,156 +438,248 @@ class LiteLLMGateway:
             )
 
         budget.check_available(kill_switch_active=self._settings.global_kill_switch)
-        provider, api_key = self._resolve_provider_key(model)
+        candidate_models: list[str] = [model]
+        for fb in fallback_models:
+            clean_fb = fb.strip()
+            if clean_fb and clean_fb not in candidate_models:
+                candidate_models.append(clean_fb)
 
-        cache_key = compute_cache_key(
-            model=model,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            seed=seed,
+        schema_json = json.dumps(
+            output_model.model_json_schema(), ensure_ascii=True, sort_keys=True
         )
-        cached = self._cache.get(cache_key)
-        if cached is not None:
-            parsed = output_model.model_validate(json.loads(_extract_json_text(cached.raw_text)))
-            budget.record_usage(cached.total_tokens)
-            return GatewayResult(
-                output=parsed,
-                model=cached.model,
-                tokens_used=cached.total_tokens,
-                prompt_tokens=cached.prompt_tokens,
-                completion_tokens=cached.completion_tokens,
-                latency_ms=0.0,
-                is_cached=True,
-                cache_key=cache_key,
-                attempts=0,
+        schema_hash = hashlib.sha256(schema_json.encode("utf-8")).hexdigest()[:16]
+
+        last_transient_error: LLMGatewayError | None = None
+        for idx, active_model in enumerate(candidate_models):
+            try:
+                active_provider, active_api_key = self._resolve_provider_key(active_model)
+            except MissingCredentialsError:
+                if idx == 0:
+                    raise
+                continue
+
+            cache_key = compute_cache_key(
+                model=active_model,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                seed=seed,
+                schema_hash=schema_hash,
+                max_tokens=max_tokens,
             )
-
-        schema_json = json.dumps(output_model.model_json_schema(), ensure_ascii=True)
-        augmented_system = (
-            f"{system_prompt}\n\n"
-            "Respond ONLY with valid JSON matching this JSON Schema (no markdown commentary):\n"
-            f"{schema_json}"
-        )
-        messages: list[dict[str, str]] = [
-            {"role": "system", "content": augmented_system},
-            {"role": "user", "content": user_prompt},
-        ]
-
-        start = time.perf_counter()
-        attempts = 0
-        schema_failures = 0
-        total_prompt = 0
-        total_completion = 0
-        total_tokens = 0
-
-        while True:
-            budget.check_available(kill_switch_active=self._settings.global_kill_switch)
-            remaining = budget.remaining_seconds
-            if remaining <= 0.0:
-                raise RunTimeoutError(
-                    f"Run exceeded time limit of {budget.time_limit_seconds:.1f}s."
-                )
-            call_timeout = min(self._call_timeout_seconds, remaining)
-
-            for retry_idx in range(max_retries + 1):
-                attempts += 1
+            cached = self._cache.get(cache_key)
+            if cached is not None:
                 try:
-                    response = self._completion_fn(
-                        model=model,
-                        messages=messages,
-                        api_key=api_key,
-                        seed=seed,
-                        temperature=0.0,
-                        timeout=call_timeout,
-                        response_format={"type": "json_object"},
-                        drop_params=True,
-                        max_retries=0,
+                    parsed = output_model.model_validate(
+                        json.loads(_extract_json_text(cached.raw_text))
                     )
-                    break
-                except Exception as exc:
-                    if _is_billing_exhausted_error(exc):
+                    budget.record_usage(cached.total_tokens)
+                    return GatewayResult(
+                        output=parsed,
+                        model=cached.model,
+                        tokens_used=cached.total_tokens,
+                        prompt_tokens=cached.prompt_tokens,
+                        completion_tokens=cached.completion_tokens,
+                        latency_ms=0.0,
+                        is_cached=True,
+                        cache_key=cache_key,
+                        attempts=0,
+                    )
+                except (json.JSONDecodeError, ValidationError):
+                    logger.warning("Ignoring corrupt or schema-mismatched cached LLM entry")
+
+            augmented_system = (
+                f"{system_prompt}\n\n"
+                "Respond ONLY with valid JSON matching this JSON Schema "
+                "(no markdown commentary):\n"
+                f"{schema_json}"
+            )
+            messages: list[dict[str, str]] = [
+                {"role": "system", "content": augmented_system},
+                {"role": "user", "content": user_prompt},
+            ]
+
+            start = time.perf_counter()
+            attempts = 0
+            schema_failures = 0
+            total_prompt = 0
+            total_completion = 0
+            total_tokens = 0
+            fallback_triggered = False
+
+            while True:
+                budget.check_available(kill_switch_active=self._settings.global_kill_switch)
+                remaining = budget.remaining_seconds
+                if remaining <= 0.0:
+                    raise RunTimeoutError(
+                        f"Run exceeded time limit of {budget.time_limit_seconds:.1f}s."
+                    )
+                call_timeout = min(self._call_timeout_seconds, remaining)
+
+                for retry_idx in range(max_retries + 1):
+                    budget.check_available(kill_switch_active=self._settings.global_kill_switch)
+                    call_timeout = min(self._call_timeout_seconds, budget.remaining_seconds)
+                    if call_timeout <= 0.0:
+                        raise RunTimeoutError(
+                            f"Run exceeded time limit of {budget.time_limit_seconds:.1f}s."
+                        )
+                    attempts += 1
+                    try:
+                        call_kwargs: dict[str, Any] = {
+                            "model": active_model,
+                            "messages": messages,
+                            "api_key": active_api_key,
+                            "seed": seed,
+                            "temperature": 0.0,
+                            "timeout": call_timeout,
+                            "response_format": {"type": "json_object"},
+                            "drop_params": True,
+                            "max_retries": 0,
+                        }
+                        if max_tokens is not None:
+                            call_kwargs["max_tokens"] = max_tokens
+                        response = self._completion_fn(**call_kwargs)
+                        break
+                    except Exception as exc:
+                        if _is_billing_exhausted_error(exc):
+                            logger.warning(
+                                "LLM provider billing exhausted; skipping retries",
+                                extra={
+                                    "provider": active_provider,
+                                    "model": active_model,
+                                    "error_type": type(exc).__name__,
+                                },
+                            )
+                            # Allow fallback only to a DIFFERENT provider when billing is exhausted.
+                            other_provider_exists = False
+                            for next_m in candidate_models[idx + 1 :]:
+                                try:
+                                    np, _ = self._resolve_provider_key(next_m)
+                                except MissingCredentialsError:
+                                    continue
+                                if np != active_provider:
+                                    other_provider_exists = True
+                                    break
+                            if other_provider_exists:
+                                fallback_triggered = True
+                                break
+                            raise BillingExhaustedError(
+                                f"Provider '{active_provider}' has no remaining billing credits "
+                                f"for '{active_model}'. Add credits or switch the model in "
+                                "backend .env."
+                            ) from exc
+                        if _is_rate_limit_error(exc):
+                            if retry_idx >= max_retries:
+                                last_transient_error = RateLimitExhaustedError(
+                                    f"Provider '{active_provider}' rate limit persisted after "
+                                    f"{attempts} attempt(s). Please retry shortly."
+                                )
+                                if idx + 1 < len(candidate_models):
+                                    fallback_triggered = True
+                                    break
+                                raise last_transient_error from exc
+                            delay = min(
+                                self._backoff_base_seconds * (2**retry_idx),
+                                budget.remaining_seconds,
+                            )
+                            if self._sleep_fn is time.sleep:
+                                budget.stop_event.wait(delay)
+                            else:
+                                self._sleep_fn(delay)
+                            continue
+                        if _is_transient_error(exc):
+                            if retry_idx < max_retries:
+                                delay = min(
+                                    self._backoff_base_seconds * (2**retry_idx),
+                                    budget.remaining_seconds,
+                                )
+                                if self._sleep_fn is time.sleep:
+                                    budget.stop_event.wait(delay)
+                                else:
+                                    self._sleep_fn(delay)
+                                continue
+                            err_name = type(exc).__name__
+                            last_transient_error = LLMGatewayError(
+                                f"LLM call to '{active_model}' failed ({err_name} — provider "
+                                "temporarily overloaded, please retry)."
+                            )
+                            if idx + 1 < len(candidate_models):
+                                logger.warning(
+                                    "Primary LLM transiently unavailable; trying fallback model",
+                                    extra={
+                                        "provider": active_provider,
+                                        "model": active_model,
+                                        "error_type": err_name,
+                                    },
+                                )
+                                fallback_triggered = True
+                                break
+                            raise last_transient_error from exc
                         logger.warning(
-                            "LLM provider billing exhausted; skipping retries",
+                            "LLM call failed",
                             extra={
-                                "provider": provider,
-                                "model": model,
+                                "provider": active_provider,
+                                "model": active_model,
                                 "error_type": type(exc).__name__,
                             },
                         )
-                        raise BillingExhaustedError(
-                            f"Provider '{provider}' has no remaining billing credits for "
-                            f"'{model}'. Add credits or switch the model in backend .env."
+                        raise LLMGatewayError(
+                            f"LLM call to '{active_model}' failed ({type(exc).__name__})."
                         ) from exc
-                    if _is_rate_limit_error(exc):
-                        if retry_idx >= max_retries:
-                            raise RateLimitExhaustedError(
-                                f"Provider '{provider}' rate limit persisted after "
-                                f"{attempts} attempt(s). Please retry shortly."
-                            ) from exc
-                        self._sleep_fn(self._backoff_base_seconds * (2**retry_idx))
-                        continue
-                    if _is_transient_error(exc) and retry_idx < max_retries:
-                        self._sleep_fn(self._backoff_base_seconds * (2**retry_idx))
-                        continue
-                    logger.warning(
-                        "LLM call failed",
-                        extra={
-                            "provider": provider,
-                            "model": model,
-                            "error_type": type(exc).__name__,
-                        },
+
+                if fallback_triggered:
+                    break
+
+                raw_text, p_tok, c_tok, tot_tok = _extract_response_fields(response)
+                total_prompt += p_tok
+                total_completion += c_tok
+                total_tokens += tot_tok
+                budget.record_usage(tot_tok)
+
+                try:
+                    parsed_obj = json.loads(_extract_json_text(raw_text))
+                    validated = output_model.model_validate(parsed_obj)
+                except (json.JSONDecodeError, ValidationError) as exc:
+                    schema_failures += 1
+                    if schema_failures > max_schema_retries:
+                        raise SchemaValidationError(
+                            f"LLM output from '{active_model}' failed schema validation after "
+                            f"{schema_failures} attempt(s)."
+                        ) from exc
+                    messages.append({"role": "assistant", "content": raw_text[:4000]})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous output failed JSON schema validation. "
+                                "Return ONLY corrected JSON matching the schema."
+                            ),
+                        }
                     )
-                    raise LLMGatewayError(
-                        f"LLM call to '{model}' failed ({type(exc).__name__})."
-                    ) from exc
+                    continue
 
-            raw_text, p_tok, c_tok, tot_tok = _extract_response_fields(response)
-            total_prompt += p_tok
-            total_completion += c_tok
-            total_tokens += tot_tok
-            budget.record_usage(tot_tok)
-
-            try:
-                parsed_obj = json.loads(_extract_json_text(raw_text))
-                validated = output_model.model_validate(parsed_obj)
-            except (json.JSONDecodeError, ValidationError) as exc:
-                schema_failures += 1
-                if schema_failures > max_schema_retries:
-                    raise SchemaValidationError(
-                        f"LLM output from '{model}' failed schema validation after "
-                        f"{schema_failures} attempt(s)."
-                    ) from exc
-                messages.append({"role": "assistant", "content": raw_text[:4000]})
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your previous output failed JSON schema validation. "
-                            "Return ONLY corrected JSON matching the schema."
-                        ),
-                    }
+                latency_ms = (time.perf_counter() - start) * 1000.0
+                self._cache.set(
+                    cache_key,
+                    CachedCompletion(
+                        raw_text=raw_text,
+                        prompt_tokens=total_prompt,
+                        completion_tokens=total_completion,
+                        total_tokens=total_tokens,
+                        model=active_model,
+                    ),
                 )
-                continue
-
-            latency_ms = (time.perf_counter() - start) * 1000.0
-            self._cache.set(
-                cache_key,
-                CachedCompletion(
-                    raw_text=raw_text,
+                return GatewayResult(
+                    output=validated,
+                    model=active_model,
+                    tokens_used=total_tokens,
                     prompt_tokens=total_prompt,
                     completion_tokens=total_completion,
-                    total_tokens=total_tokens,
-                    model=model,
-                ),
-            )
-            return GatewayResult(
-                output=validated,
-                model=model,
-                tokens_used=total_tokens,
-                prompt_tokens=total_prompt,
-                completion_tokens=total_completion,
-                latency_ms=round(latency_ms, 2),
-                is_cached=False,
-                cache_key=cache_key,
-                attempts=attempts,
-            )
+                    latency_ms=round(latency_ms, 2),
+                    is_cached=False,
+                    cache_key=cache_key,
+                    attempts=attempts,
+                )
+
+        if last_transient_error is not None:
+            raise last_transient_error
+        raise MissingCredentialsError(f"No valid credentials available for '{model}'.")

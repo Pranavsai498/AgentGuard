@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
@@ -91,37 +93,40 @@ def customer_signup_bootstrap(
     """Ensure a signed-up user has a personal org with server-assigned customer role."""
     rows = _fetch_memberships(db, user.user_id)
     if not rows:
-        slug_suffix = user.user_id.lower().replace("_", "-")[:12]
+        slug_suffix = f"{user.user_id.lower().replace('_', '-')[:12]}-{uuid4().hex[:8]}"
         base_name = user.display_name or user.email.split("@", 1)[0]
         org = Organization(
             name=f"{base_name[:48]}'s Workspace",
             slug=f"cust-{slug_suffix}",
             plan="customer",
         )
-        db.add(org)
-        db.flush()
+        try:
+            db.add(org)
+            db.flush()
 
-        # Server always assigns 'customer' role; any client-sent role is ignored.
-        member = OrganizationMember(
-            org_id=org.id,
-            user_id=user.user_id,
-            role=OrgRole.CUSTOMER.value,
-        )
-        db.add(member)
-        db.flush()
-        get_or_create_quota(db, org.id)
+            # Server always assigns 'customer' role; any client-sent role is ignored.
+            member = OrganizationMember(
+                org_id=org.id,
+                user_id=user.user_id,
+                role=OrgRole.CUSTOMER.value,
+            )
+            db.add(member)
+            db.flush()
+            get_or_create_quota(db, org.id)
 
-        append_audit_log(
-            db,
-            org_id=org.id,
-            actor_id=user.user_id,
-            actor_role=OrgRole.CUSTOMER.value,
-            event_type=AuditEventType.AUTH_LOGIN,
-            resource_type="organization",
-            resource_id=org.id,
-            payload={"action": "customer_workspace_bootstrapped"},
-            commit=True,
-        )
+            append_audit_log(
+                db,
+                org_id=org.id,
+                actor_id=user.user_id,
+                actor_role=OrgRole.CUSTOMER.value,
+                event_type=AuditEventType.AUTH_LOGIN,
+                resource_type="organization",
+                resource_id=org.id,
+                payload={"action": "customer_workspace_bootstrapped"},
+                commit=True,
+            )
+        except IntegrityError:
+            db.rollback()
         rows = _fetch_memberships(db, user.user_id)
 
     memberships = [

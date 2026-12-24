@@ -10,6 +10,7 @@ import { SplitScreenDemo } from "../components/SplitScreenDemo";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
 import type { HealthState } from "../hooks/useHealth";
+import { getCached, setCached } from "../lib/swrCache";
 import type { OrgOverviewResponse, ShowcaseReplayItem } from "../types/api";
 
 interface OverviewPageProps {
@@ -28,34 +29,68 @@ const PIPELINE_STAGES = [
 
 export function OverviewPage({ health }: OverviewPageProps) {
   const auth = useAuth();
-  const [overview, setOverview] = useState<OrgOverviewResponse | null>(null);
-  const [showcase, setShowcase] = useState<ShowcaseReplayItem[]>([]);
+  const orgId = auth.selectedOrg?.org_id ?? null;
+  const overviewKey = orgId ? `${orgId}:overview` : null;
+  const showcaseKey = orgId ? `${orgId}:showcase` : null;
+  const [overview, setOverview] = useState<OrgOverviewResponse | null>(() =>
+    overviewKey ? getCached<OrgOverviewResponse>(overviewKey, 60_000) : null,
+  );
+  const [showcase, setShowcase] = useState<ShowcaseReplayItem[]>(() =>
+    showcaseKey ? (getCached<ShowcaseReplayItem[]>(showcaseKey, 60_000) ?? []) : [],
+  );
   const [syncingHealth, setSyncingHealth] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   const loadOverview = useCallback(() => {
-    if (!auth.accessToken || !auth.selectedOrg) {
+    if (!auth.accessToken || !orgId || !overviewKey || !showcaseKey) {
       setOverview(null);
       setShowcase([]);
       return;
     }
-    fetchOrgOverview(auth.accessToken, auth.selectedOrg.org_id)
-      .then((res) => setOverview(res))
-      .catch(() => setOverview(null));
-    fetchAdminShowcase(auth.accessToken, auth.selectedOrg.org_id)
-      .then((items) => setShowcase(items))
-      .catch(() => setShowcase([]));
-  }, [auth.accessToken, auth.selectedOrg]);
+    const cachedOverview = getCached<OrgOverviewResponse>(overviewKey, 60_000);
+    if (cachedOverview) setOverview(cachedOverview);
+    const cachedShowcase = getCached<ShowcaseReplayItem[]>(showcaseKey, 60_000);
+    if (cachedShowcase) setShowcase(cachedShowcase);
+    fetchOrgOverview(auth.accessToken, orgId)
+      .then((res) => {
+        setOverview(res);
+        setCached(overviewKey, res);
+      })
+      .catch(() => {
+        if (!cachedOverview) setOverview(null);
+      });
+    if (auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst") {
+      fetchAdminShowcase(auth.accessToken, orgId)
+        .then((items) => {
+          setShowcase(items);
+          setCached(showcaseKey, items);
+        })
+        .catch(() => {
+          if (!cachedShowcase) setShowcase([]);
+        });
+    } else {
+      setShowcase([]);
+    }
+  }, [auth.accessToken, auth.selectedOrg?.role, orgId, overviewKey, showcaseKey]);
 
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
 
   const handleRecalculateHealth = async () => {
-    if (!auth.accessToken || !auth.selectedOrg) return;
+    if (!auth.accessToken || !orgId || !overviewKey) return;
     setSyncingHealth(true);
+    setSyncError(null);
     try {
-      const updated = await recalculateAgentHealth(auth.accessToken, auth.selectedOrg.org_id);
-      setOverview((prev) => (prev ? { ...prev, agents: updated } : prev));
+      const updated = await recalculateAgentHealth(auth.accessToken, orgId);
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, agents: updated };
+        setCached(overviewKey, next);
+        return next;
+      });
+    } catch (err: unknown) {
+      setSyncError(err instanceof Error ? err.message : "Could not recalculate agent scores.");
     } finally {
       setSyncingHealth(false);
     }
@@ -114,7 +149,7 @@ export function OverviewPage({ health }: OverviewPageProps) {
               AgentGuard Control Plane
             </h2>
             <p className="max-w-2xl text-sm leading-relaxed text-slate-300">
-              All 5 Customer and 4 Lab views are live. Metrics reflect real stored database runs —
+              All 5 Customer and 5 Lab views are live. Metrics reflect real stored database runs —
               zero invented statistics.
             </p>
           </div>
@@ -209,7 +244,7 @@ export function OverviewPage({ health }: OverviewPageProps) {
                   type="button"
                   disabled={syncingHealth}
                   onClick={() => void handleRecalculateHealth()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 text-[11px] font-medium text-teal-200 hover:border-teal-accent/50 disabled:opacity-50"
+                  className="ag-btn-press inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 text-[11px] font-medium text-teal-200 hover:border-teal-accent/50 disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`h-3 w-3 ${syncingHealth ? "animate-spin" : ""}`}
@@ -219,6 +254,7 @@ export function OverviewPage({ health }: OverviewPageProps) {
                 </button>
               ) : null}
             </div>
+            {syncError ? <p className="text-xs text-red-300">{syncError}</p> : null}
             {overview.agents.length === 0 ? (
               <p className="text-xs text-slate-500">No agent trust records stored yet.</p>
             ) : (

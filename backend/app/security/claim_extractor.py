@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,6 +35,12 @@ _NON_CLAIM_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _HEADING_STUB_RE = re.compile(r"^[A-Za-z0-9\s/()&-]+:\s*(?:\d+[.)]?)?$")
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$")
+_MD_TABLE_HEADER_RE = re.compile(
+    r"^\s*(?:metric|item|field|aspect|category|attribute|dimension|question|parameter)\b",
+    re.IGNORECASE,
+)
+_MD_HEADING_RE = re.compile(r"^#{1,6}\s+")
 _STOP_ENTITIES = frozenset(
     {
         "The",
@@ -103,14 +110,25 @@ def extract_numbers(text: str) -> list[float]:
     cleaned = _LABEL_INDEX_RE.sub(" ", _INLINE_ENUM_RE.sub(" ", text))
     values: list[float] = []
     for match in _NUMBER_RE.finditer(cleaned):
-        raw_num = match.group(1).replace("$", "").replace(",", "")
+        raw_token = match.group(1)
+        has_dollar = raw_token.startswith("$")
+        has_comma = "," in raw_token
+        raw_num = raw_token.replace("$", "").replace(",", "")
         unit = match.group(2) or ""
         try:
             num = float(raw_num)
         except ValueError:
             continue
-        # Skip standalone calendar years like 2026 when no $/%/B/M/K unit is attached.
-        if not unit and not raw_num.startswith("$") and 1990 <= num <= 2035 and num.is_integer():
+        if not math.isfinite(num):
+            continue
+        # Skip standalone calendar years like 2026 when no $/%/B/M/K unit or comma is attached.
+        if (
+            not unit
+            and not has_dollar
+            and not has_comma
+            and 1990 <= num <= 2035
+            and num.is_integer()
+        ):
             continue
         values.append(num)
     return values
@@ -129,9 +147,13 @@ def extract_entities(text: str) -> list[str]:
 
 
 def _is_verifiable_claim(statement: str) -> bool:
-    """Filter out markdown headings, list markers, intros, and pure advice imperatives."""
+    """Filter out markdown headings, questions, table headers, intros, and advice imperatives."""
     collapsed = " ".join(statement.split()).strip()
     if len(collapsed) < 12:
+        return False
+    if _MD_HEADING_RE.match(collapsed) or _MD_TABLE_SEP_RE.match(collapsed):
+        return False
+    if collapsed.endswith("?"):
         return False
     if _HEADING_STUB_RE.match(collapsed):
         return False
@@ -143,6 +165,30 @@ def _is_verifiable_claim(statement: str) -> bool:
         return False
     # Skip standalone heading lines ending with a colon.
     return not (collapsed.endswith(":") and len(alpha_words) <= 12)
+
+
+def _iter_candidate_sentences(cleaned_text: str) -> list[str]:
+    """Split prose into sentences while normalizing Markdown table rows intact."""
+    candidates: list[str] = []
+    for raw_line in cleaned_text.splitlines():
+        line = raw_line.strip()
+        if not line or _MD_TABLE_SEP_RE.match(line) or _MD_HEADING_RE.match(line):
+            continue
+        if "|" in line and line.count("|") >= 2:
+            cells = [" ".join(c.split()).strip() for c in line.strip("|").split("|")]
+            cells = [c for c in cells if c]
+            if len(cells) < 2:
+                continue
+            if _MD_TABLE_HEADER_RE.match(cells[0]) or cells[0].lower().startswith("metric /"):
+                continue
+            # Keep cells containing factual content; skip pure "not stated" rows with no numbers.
+            row_text = f"{cells[0]}: " + " | ".join(cells[1:])
+            candidates.append(row_text)
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", line):
+            if sentence.strip():
+                candidates.append(sentence.strip())
+    return candidates
 
 
 def extract_claims_rule_based(
@@ -167,11 +213,26 @@ def extract_claims_rule_based(
             stmt_clean = _LEADING_LIST_RE.sub("", stmt_scan.normalized_text).strip()
             if not _is_verifiable_claim(stmt_clean):
                 continue
-            ev_ids = [str(e) for e in rc.get("evidence_ids", []) if str(e).strip()]
-            nums = [float(x) for x in rc.get("numeric_values", []) if isinstance(x, (int, float))]
+            raw_ev = rc.get("evidence_ids")
+            ev_ids = [str(e) for e in raw_ev if str(e).strip()] if isinstance(raw_ev, list) else []
+            raw_nums = rc.get("numeric_values")
+            nums = (
+                [
+                    float(x)
+                    for x in raw_nums
+                    if isinstance(x, (int, float))
+                    and not isinstance(x, bool)
+                    and math.isfinite(float(x))
+                ]
+                if isinstance(raw_nums, list)
+                else []
+            )
             if not nums:
                 nums = extract_numbers(stmt_scan.clean_text)
-            ents = [str(e) for e in rc.get("entities", []) if str(e).strip()]
+            raw_ents = rc.get("entities")
+            ents = (
+                [str(e) for e in raw_ents if str(e).strip()] if isinstance(raw_ents, list) else []
+            )
             if not ents:
                 ents = extract_entities(stmt_scan.clean_text)
             raw_type = str(rc.get("claim_type", "factual"))
@@ -196,18 +257,21 @@ def extract_claims_rule_based(
             or payload.get("overall_assessment")
             or ""
         )
-        cleaned = scan_untrusted_text(fallback_text).clean_text
-        for sentence in re.split(r"(?<=[.!?])\s+|\n+", cleaned):
+        # Preserve normalized_text for statement (so zero-width/bidi signals reach verifiers),
+        # while parsing numbers/entities from clean_text.
+        fb_scan = scan_untrusted_text(fallback_text)
+        for sentence in _iter_candidate_sentences(fb_scan.normalized_text):
             sent = _LEADING_LIST_RE.sub("", sentence.strip()).strip()
-            if not _is_verifiable_claim(sent):
+            sent_clean = scan_untrusted_text(sent).clean_text
+            if not _is_verifiable_claim(sent_clean):
                 continue
-            nums = extract_numbers(sent)
+            nums = extract_numbers(sent_clean)
             items.append(
                 ExtractedClaimItem(
                     statement=sent[:1000],
                     claim_type=ClaimType.NUMERIC if nums else ClaimType.FACTUAL,
                     numeric_values=nums[:32],
-                    entities=extract_entities(sent)[:32],
+                    entities=extract_entities(sent_clean)[:32],
                     evidence_ids=list(default_evidence_ids or [])[:32],
                 )
             )

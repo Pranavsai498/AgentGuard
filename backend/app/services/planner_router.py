@@ -115,6 +115,9 @@ class RunPlanSchema(BaseModel):
     def validate_plan_bounds(self) -> RunPlanSchema:
         if len(self.agents) > self.max_hops:
             raise ValueError("Planned agent count cannot exceed max_hops.")
+        orders = [a.step_order for a in self.agents]
+        if len(orders) != len(set(orders)):
+            raise ValueError("Planned agent step_order values must be unique.")
         return self
 
 
@@ -129,7 +132,7 @@ def classify_task_complexity(
     lowered = task_text.lower()
     word_count = len(task_text.split())
     num_count = len(_NUMBER_RE.findall(task_text))
-    keyword_hits = sum(1 for kw in _COMPLEX_KEYWORDS if kw in lowered)
+    keyword_hits = sum(1 for kw in _COMPLEX_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", lowered))
 
     if protection_level == "strict" and (
         source_count >= 2 or keyword_hits >= 1 or word_count >= 30
@@ -216,32 +219,20 @@ def _build_deterministic_plan(
                 uses_sources=True,
             ),
             PlannedAgentStep(
-                agent_role="research",
-                step_order=1,
-                instruction="Map extracted evidence directly to each sub-question in the request.",
-                uses_sources=True,
-            ),
-            PlannedAgentStep(
                 agent_role="analysis",
-                step_order=2,
+                step_order=1,
                 instruction="Compare evidence across sources and flag conflicts explicitly.",
                 uses_sources=True,
             ),
             PlannedAgentStep(
                 agent_role="verification",
-                step_order=3,
+                step_order=2,
                 instruction="Audit all claims for unsupported statements, numeric drift, and gaps.",
                 uses_sources=True,
             ),
             PlannedAgentStep(
-                agent_role="synthesizer",
-                step_order=4,
-                instruction="Synthesize verified findings while noting any unstated information.",
-                uses_sources=True,
-            ),
-            PlannedAgentStep(
                 agent_role="report",
-                step_order=5,
+                step_order=3,
                 instruction=f"Deliver final {requested_output} grounded in verified sources.",
                 uses_sources=True,
             ),
@@ -280,8 +271,9 @@ def create_run_plan(
     model: str = "gemini/gemini-3.5-flash-lite",
     gateway: LiteLLMGateway | None = None,
     budget: RunBudgetTracker | None = None,
+    use_llm_planner: bool = False,
 ) -> RunPlanSchema:
-    """Create a validated dynamic execution plan for a customer request."""
+    """Create a validated dynamic execution plan (fast deterministic planner by default)."""
     complexity = classify_task_complexity(
         task_text=task_text,
         source_count=source_count,
@@ -289,7 +281,13 @@ def create_run_plan(
         protection_level=protection_level,
     )
     requested_output = detect_requested_output(task_text)
-    if mode == RuntimeMode.LIVE and gateway is not None and budget is not None:
+    if (
+        use_llm_planner
+        and mode == RuntimeMode.LIVE
+        and gateway is not None
+        and budget is not None
+        and complexity != "simple"
+    ):
         wrapped = wrap_untrusted_data_block(
             "customer_task",
             f"Task: {task_text}\nSources attached: {source_count}\n"

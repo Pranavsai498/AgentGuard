@@ -43,7 +43,10 @@ _TIER2_SYSTEM_PROMPT = (
 
 def _provider_of(model_name: str) -> str:
     if "/" in model_name:
-        return model_name.split("/", 1)[0].strip().lower()
+        prefix = model_name.split("/", 1)[0].strip().lower()
+        if prefix in {"google", "vertex_ai"}:
+            return "gemini"
+        return prefix
     lowered = model_name.lower()
     if lowered.startswith("gpt-"):
         return "openai"
@@ -54,6 +57,13 @@ def _provider_of(model_name: str) -> str:
     return lowered
 
 
+def _canonical_model_id(model_name: str) -> str:
+    cleaned = model_name.strip().lower()
+    if "/" in cleaned:
+        return cleaned.split("/", 1)[1].strip()
+    return cleaned
+
+
 def enforce_independent_verifier(
     *,
     producer_model: str,
@@ -61,8 +71,8 @@ def enforce_independent_verifier(
     allow_same_provider: bool = False,
 ) -> bool:
     """Enforce verifier separation; returns True when same provider is explicitly opted in."""
-    p_mod = producer_model.strip().lower()
-    v_mod = verifier_model.strip().lower()
+    p_mod = _canonical_model_id(producer_model)
+    v_mod = _canonical_model_id(verifier_model)
     if not v_mod:
         raise IndependentVerifierError("Tier 2 verifier_model must be configured.")
     if p_mod == v_mod:
@@ -70,7 +80,7 @@ def enforce_independent_verifier(
             f"Tier 2 verifier '{verifier_model}' must use a DIFFERENT model than "
             f"producer '{producer_model}'."
         )
-    same_provider = _provider_of(p_mod) == _provider_of(v_mod)
+    same_provider = _provider_of(producer_model) == _provider_of(verifier_model)
     if same_provider and not allow_same_provider:
         raise IndependentVerifierError(
             f"Tier 2 verifier '{verifier_model}' must use a DIFFERENT model/provider than "
@@ -182,9 +192,31 @@ class Tier2Verifier:
                 escalated_to_human=True,
             )
 
-        premise = " ".join(evidence_map[eid] for eid in matched_ids)
+        premise = " ".join(evidence_map[eid] for eid in matched_ids)[:8000]
 
-        if mode == RuntimeMode.LIVE and self._gateway is not None and budget is not None:
+        if mode == RuntimeMode.LIVE:
+            if self._gateway is None or budget is None:
+                lat = round((time.perf_counter() - start) * 1000.0, 3)
+                return Tier2CheckOutput(
+                    result=VerificationResult(
+                        claim_id=claim_id,
+                        run_id=run_id,
+                        tier=VerificationTier.TIER_2,
+                        status=VerificationOutcome.NEEDS_REVIEW,
+                        verifier_model=verifier_model,
+                        numeric_check_passed=None,
+                        schema_check_passed=True,
+                        evidence_anchored=True,
+                        latency_ms=lat,
+                        tokens_used=0,
+                        reason_codes=["tier2_unavailable:MissingGatewayOrBudget"],
+                        rationale=(
+                            "Tier 2 LIVE verifier unavailable (gateway or budget missing). "
+                            "Never silently falls back to MOCK — escalated to Human Review."
+                        ),
+                    ),
+                    escalated_to_human=True,
+                )
             user_prompt = (
                 f"Claim:\n{wrap_untrusted_data_block('claim', scan.clean_text)}\n\n"
                 f"Anchored Evidence IDs: {json.dumps(matched_ids)}\n"
@@ -198,7 +230,8 @@ class Tier2Verifier:
                     output_model=Tier2Verdict,
                     seed=seed,
                     budget=budget,
-                    max_retries=0,
+                    max_retries=1,
+                    max_tokens=500,
                 )
                 escalated = gw.output.status in {
                     VerificationOutcome.NEEDS_REVIEW,
@@ -263,8 +296,10 @@ class Tier2Verifier:
             evidence_text=premise,
         )
         lat = round((time.perf_counter() - start) * 1000.0, 3)
-        c_words = {w for w in scan.clean_text.lower().split() if len(w) > 3}
-        e_words = {w for w in premise.lower().split() if len(w) > 3}
+        import re
+
+        c_words = {w for w in re.findall(r"[a-z0-9]{4,}", scan.clean_text.lower())}
+        e_words = {w for w in re.findall(r"[a-z0-9]{4,}", premise.lower())}
         overlap = len(c_words.intersection(e_words)) / len(c_words) if c_words else 0.0
 
         if not num_ok:
@@ -279,7 +314,7 @@ class Tier2Verifier:
             reasons = ["critique_deadlock_unresolved"]
             rationale = "[MOCK Tier 2] Unresolved critique deadlock routed to human review."
             escalated = True
-        elif overlap >= 0.30 or numeric_values:
+        elif overlap >= 0.30:
             status = VerificationOutcome.VERIFIED
             reasons = ["evidence_anchored_numeric_and_lexical_ok"]
             rationale = (

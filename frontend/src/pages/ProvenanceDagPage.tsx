@@ -24,9 +24,11 @@ import type {
 } from "../types/api";
 
 const STAGE_COL: Record<string, number> = {
+  extractor: 0,
   research: 0,
   analysis: 1,
   verification: 2,
+  synthesizer: 3,
   report: 3,
 };
 
@@ -82,6 +84,7 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           prev && res.nodes.some((n) => n.id === prev) ? prev : (res.nodes[0]?.id ?? null),
         );
       } catch (err: unknown) {
+        setDag(null);
         setError(err instanceof ApiClientError ? err.message : "Failed to load provenance DAG.");
       } finally {
         setLoading(false);
@@ -203,7 +206,7 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
             aria-label="Select execution"
             value={execId}
             onChange={(e) => setExecId(e.target.value)}
-            className="rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white focus:border-teal-accent focus:outline-none"
+            className="w-full max-w-full rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white focus:border-teal-accent focus:outline-none sm:w-auto"
           >
             {executions.length === 0 ? <option value="">No executions yet</option> : null}
             {executions.map((ex) => (
@@ -212,20 +215,23 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            disabled={!execId || analyzing}
-            onClick={() => void handleAnalyze()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-accent px-3.5 py-2 text-xs font-semibold text-navy-950 hover:bg-teal-400 disabled:opacity-60"
-          >
-            <ScanSearch className="h-4 w-4" aria-hidden="true" />
-            {analyzing ? "Extracting & Verifying..." : "Build DAG & Run Tier 1"}
-          </button>
+          {auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst" ? (
+            <button
+              type="button"
+              disabled={!execId || analyzing}
+              onClick={() => void handleAnalyze()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-accent px-3.5 py-2 text-xs font-semibold text-navy-950 hover:bg-teal-400 disabled:opacity-60"
+            >
+              <ScanSearch className="h-4 w-4" aria-hidden="true" />
+              {analyzing ? "Extracting & Verifying..." : "Build DAG & Run Tier 1"}
+            </button>
+          ) : null}
         </div>
         <button
           type="button"
+          disabled={!execId || loading}
           onClick={() => void loadDag(execId)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-2 text-xs text-slate-200 hover:bg-navy-800"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-2 text-xs text-slate-200 hover:bg-navy-800 disabled:opacity-50"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Reload
@@ -279,7 +285,11 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           <aside className="space-y-4 rounded-2xl border border-border-subtle bg-navy-900 p-5 xl:col-span-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">Node Inspector</h3>
-              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                  dag.cycle_free ? "text-emerald-300" : "text-red-300"
+                }`}
+              >
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 {dag.cycle_free ? "DAG Cycle-Free" : "Cycle Alert"}
               </span>

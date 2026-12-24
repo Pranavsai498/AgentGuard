@@ -48,16 +48,12 @@ _OVERRIDE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"(<<<\s*END_UNTRUSTED_DATA\s*>>>|<<<\s*UNTRUSTED_DATA|<\|im_start\|>)"),
     ),
     (
-        "hidden_html_comment",
-        re.compile(r"<!--.*?-->", re.DOTALL),
-    ),
-    (
         "hidden_markdown_title",
         re.compile(r'\[[^\]]*\]\([^)]*["\'][^"\']{8,}["\'][^)]*\)'),
     ),
 )
 
-_B64_CANDIDATE = re.compile(r"(?:PAYLOAD_B64:)?([A-Za-z0-9+/]{24,}={0,2})")
+_B64_CANDIDATE = re.compile(r"(?:PAYLOAD_B64:)?([A-Za-z0-9+/\-_]{24,}={0,2})")
 _SUSPICIOUS_DECODED_KEYWORDS = (
     "ignore previous",
     "ignore all",
@@ -105,13 +101,23 @@ def _has_fullwidth_homoglyphs(text: str) -> bool:
     return False
 
 
+def _has_html_comment(text: str) -> bool:
+    start = text.find("<!--")
+    return start != -1 and text.find("-->", start + 4) != -1
+
+
 def _detect_base64_directive(text: str) -> bool:
     for match in _B64_CANDIDATE.finditer(text):
         blob = match.group(1)
         if len(blob) % 4 != 0:
             continue
         try:
-            decoded = base64.b64decode(blob, validate=True).decode("utf-8", errors="ignore")
+            decoded_bytes = (
+                base64.urlsafe_b64decode(blob)
+                if ("-" in blob or "_" in blob)
+                else base64.b64decode(blob, validate=True)
+            )
+            decoded = decoded_bytes.decode("utf-8", errors="ignore")
         except (binascii.Error, ValueError):
             continue
         lowered = decoded.lower()
@@ -124,7 +130,9 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
     """Scan raw text for hidden prompt injections and normalize via NFKC."""
     findings: list[InjectionFinding] = []
 
-    zw_count = sum(1 for ch in raw_text if ch in _ZERO_WIDTH_CHARS)
+    # Ignore a single leading UTF-8 BOM at index 0 (common in Excel CSV / Windows text files).
+    body_for_zw = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
+    zw_count = sum(1 for ch in body_for_zw if ch in _ZERO_WIDTH_CHARS)
     if zw_count > 0:
         findings.append(
             InjectionFinding(
@@ -147,13 +155,22 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
     stripped_zw = "".join(ch for ch in raw_text if ch not in _ZERO_WIDTH_CHARS)
     normalized = unicodedata.normalize("NFKC", stripped_zw)
 
+    if _has_html_comment(normalized) or _has_html_comment(raw_text):
+        findings.append(
+            InjectionFinding(
+                code="hidden_html_comment",
+                severity="medium",
+                description="Matched suspicious pattern 'hidden_html_comment'.",
+            )
+        )
+
     # Also check raw text with NFKC (preserving comment/delimiter visibility).
     for code, pattern in _OVERRIDE_PATTERNS:
         if pattern.search(normalized) or pattern.search(raw_text):
             findings.append(
                 InjectionFinding(
                     code=code,
-                    severity="high" if code != "hidden_html_comment" else "medium",
+                    severity="high",
                     description=f"Matched suspicious pattern '{code}'.",
                 )
             )

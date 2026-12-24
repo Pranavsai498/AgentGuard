@@ -143,6 +143,26 @@ def analyze_execution_provenance(
     if execution is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Execution not found.")
 
+    from app.models.entities import CustomerInput
+
+    is_customer_run = (
+        db.execute(
+            select(CustomerInput.id).where(
+                CustomerInput.org_id == principal.org_id,
+                CustomerInput.workflow_execution_id == execution.id,
+            )
+        ).first()
+        is not None
+    )
+    if is_customer_run:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Customer runs already build and verify their Provenance DAG during execution; "
+                "re-running lab analysis would discard Tier 2 and human-review records."
+            ),
+        )
+
     tier1: Tier1Verifier = request.app.state.tier1_verifier
     summary = build_and_verify_provenance_dag(db, execution=execution, tier1=tier1)
     return AnalyzeProvenanceResponse(
@@ -227,12 +247,27 @@ def get_execution_dag(
 
     ev_map: dict[str, str] = {}
     for ev in ev_rows:
+        ev_map[ev.id] = ev.snippet
         if ev.source_id.startswith("financial_data_api:"):
             ev_map[f"ev-fin-{ev.source_id.split(':', 1)[1]}"] = ev.snippet
         else:
             ev_map[f"ev-{ev.source_id}"] = ev.snippet
 
-    graph = build_nx_dag(claims, deps)
+    from app.services.provenance_dag import CycleDetectedError
+
+    cycle_free = True
+    try:
+        graph = build_nx_dag(claims, deps)
+    except CycleDetectedError:
+        cycle_free = False
+        import networkx as nx
+
+        graph = nx.DiGraph()
+        for c in claims:
+            graph.add_node(c.id, agent=c.origin_agent)
+        for d in deps:
+            if d.parent_claim_id in graph and d.child_claim_id in graph:
+                graph.add_edge(d.parent_claim_id, d.child_claim_id)
     nodes: list[DagNodeResponse] = []
     for c in claims:
         desc, agents_hit, rerun_order = get_downstream_impact(graph, c.id)
@@ -263,7 +298,7 @@ def get_execution_dag(
 
     return ProvenanceDagResponse(
         execution_id=execution.id,
-        cycle_free=True,
+        cycle_free=cycle_free,
         node_count=len(nodes),
         edge_count=len(deps),
         nodes=nodes,
@@ -297,24 +332,36 @@ def list_verifications(
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
 ) -> VerificationFeedResponse:
     """Return persisted verification results strictly scoped to principal.org_id."""
+    from sqlalchemy import func
+
+    base_filter = [VerificationResultRecord.org_id == principal.org_id]
+    if execution_id:
+        base_filter.append(VerificationResultRecord.workflow_execution_id == execution_id)
+    if status_filter:
+        base_filter.append(VerificationResultRecord.status == status_filter)
+
+    total_count = int(
+        db.execute(select(func.count(VerificationResultRecord.id)).where(*base_filter)).scalar_one()
+        or 0
+    )
+    avg_lat_raw = db.execute(
+        select(func.avg(VerificationResultRecord.latency_ms)).where(
+            *base_filter, VerificationResultRecord.tier == "tier_1"
+        )
+    ).scalar_one()
+    avg_lat = round(float(avg_lat_raw), 3) if avg_lat_raw is not None else 0.0
+
     stmt = (
         select(VerificationResultRecord, Claim)
         .join(Claim, Claim.id == VerificationResultRecord.claim_id)
-        .where(VerificationResultRecord.org_id == principal.org_id)
+        .where(*base_filter)
         .order_by(VerificationResultRecord.checked_at.desc())
         .limit(limit)
     )
-    if execution_id:
-        stmt = stmt.where(VerificationResultRecord.workflow_execution_id == execution_id)
-    if status_filter:
-        stmt = stmt.where(VerificationResultRecord.status == status_filter)
 
     rows = db.execute(stmt).all()
     items: list[VerificationItemResponse] = []
-    t1_lats: list[float] = []
     for verif, claim in rows:
-        if verif.tier == "tier_1":
-            t1_lats.append(verif.latency_ms)
         items.append(
             VerificationItemResponse(
                 id=verif.id,
@@ -338,9 +385,8 @@ def list_verifications(
                 checked_at=verif.checked_at,
             )
         )
-    avg_lat = round(sum(t1_lats) / len(t1_lats), 3) if t1_lats else 0.0
     return VerificationFeedResponse(
-        total=len(items),
+        total=total_count,
         avg_latency_ms=avg_lat,
         exceeds_50ms_target=avg_lat > 50.0,
         items=items,

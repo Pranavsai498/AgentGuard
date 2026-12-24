@@ -39,6 +39,7 @@ def build_error_response(
     code: str,
     message: str,
     details: list[dict[str, Any]] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """Create a standardized JSON error response without internal leakage."""
     body = ErrorResponse(
@@ -49,7 +50,7 @@ def build_error_response(
             details=details or [],
         )
     )
-    return JSONResponse(status_code=status_code, content=body.model_dump())
+    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -68,7 +69,12 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "HTTP server exception",
                 extra={"status_code": exc.status_code, "path": request.url.path},
             )
-        return build_error_response(status_code=exc.status_code, code=code, message=message)
+        return build_error_response(
+            status_code=exc.status_code,
+            code=code,
+            message=message,
+            headers=dict(exc.headers) if exc.headers else None,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(

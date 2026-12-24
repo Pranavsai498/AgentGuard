@@ -263,11 +263,20 @@ _TOPIC_ANSWERS: tuple[tuple[tuple[str, ...], str], ...] = (
 
 def answer_kb_question_deterministic(question: str) -> str | None:
     """Return a truthful built-in AgentGuard answer for MOCK/fallback mode, or None."""
+    import re
+
     stripped = " ".join(question.lower().split()).strip()
     if stripped in {"hi", "hello", "hey", "yo", "help", "hii", "helo"}:
         return _TOPIC_ANSWERS[0][1]
-    padded = f" {stripped} "
     for keywords, answer in _TOPIC_ANSWERS:
-        if any(kw in padded or kw in stripped for kw in keywords):
+        if any(
+            re.search(
+                rf"\b{re.escape(kw.strip())}\b"
+                if len(kw.strip()) <= 3
+                else rf"\b{re.escape(kw.strip())}",
+                stripped,
+            )
+            for kw in keywords
+        ):
             return answer
     return None

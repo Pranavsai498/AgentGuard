@@ -29,12 +29,17 @@ def build_engine(settings: Settings) -> Engine | None:
     url = settings.database_url.get_secret_value().strip()
     is_sqlite = url.startswith("sqlite")
 
-    engine_kwargs: dict[str, Any] = {"pool_pre_ping": True, "future": True}
+    engine_kwargs: dict[str, Any] = {"future": True}
     if is_sqlite:
+        engine_kwargs["pool_pre_ping"] = True
         engine_kwargs["connect_args"] = {"check_same_thread": False}
     else:
-        engine_kwargs["pool_size"] = settings.db_pool_size
-        engine_kwargs["max_overflow"] = settings.db_max_overflow
+        # Proactively recycle remote pooler sockets every 120s instead of paying an extra
+        # SELECT 1 round-trip to eu-west-1 on every single API click.
+        engine_kwargs["pool_pre_ping"] = False
+        engine_kwargs["pool_recycle"] = 120
+        engine_kwargs["pool_size"] = max(settings.db_pool_size, 8)
+        engine_kwargs["max_overflow"] = max(settings.db_max_overflow, 8)
         engine_kwargs["pool_timeout"] = settings.db_pool_timeout_seconds
 
     engine = create_engine(url, **engine_kwargs)

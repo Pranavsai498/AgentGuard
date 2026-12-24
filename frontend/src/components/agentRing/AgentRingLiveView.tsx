@@ -406,7 +406,7 @@ export function AgentRingLiveView({
   const [illustrationActive, setIllustrationActive] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState<"normal" | "slow">("normal");
+  const [speed, setSpeed] = useState<"fast" | "normal" | "slow">("normal");
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(true);
   const [tourStep, setTourStep] = useState<number | null>(null);
@@ -439,12 +439,15 @@ export function AgentRingLiveView({
     }
   }, []);
 
-  // Sync cursor when a new real event list arrives.
+  const [prevEventsLen, setPrevEventsLen] = useState(events.length);
+
+  // Sync cursor when a new real event list arrives (or grows after human review).
   useEffect(() => {
     if (illustrationActive) return;
     if (events.length === 0) {
       setCursor(0);
       setPlaying(false);
+      setPrevEventsLen(0);
       return;
     }
     if (autoPlay && cursor === 0) {
@@ -452,8 +455,11 @@ export function AgentRingLiveView({
       setPlaying(true);
     } else if (cursor > events.length) {
       setCursor(events.length);
+    } else if (autoPlay && events.length > prevEventsLen && cursor === prevEventsLen) {
+      setPlaying(true);
     }
-  }, [autoPlay, cursor, events.length, illustrationActive]);
+    setPrevEventsLen(events.length);
+  }, [autoPlay, cursor, events.length, illustrationActive, prevEventsLen]);
 
   // Step through events when playing (uses user-controlled Replay/Slow-mo pacing, never invents events).
   useEffect(() => {
@@ -462,7 +468,7 @@ export function AgentRingLiveView({
       setPlaying(false);
       return;
     }
-    const baseMs = speed === "slow" ? 1750 : 750;
+    const baseMs = speed === "fast" ? 320 : speed === "slow" ? 1600 : 600;
     const timer = window.setTimeout(() => {
       setCursor((prev) => Math.min(maxCursor, prev + 1));
     }, prefersReduced ? Math.min(baseMs, 350) : baseMs);
@@ -882,7 +888,7 @@ export function AgentRingLiveView({
                   opacity: ringState.packet.phase === "stopped" ? [1, 1] : [1, 1, 0.2],
                 }}
                 transition={{
-                  duration: speed === "slow" ? 1.5 : 0.72,
+                  duration: speed === "fast" ? 0.3 : speed === "slow" ? 1.45 : 0.56,
                   ease: "easeInOut",
                 }}
               >
@@ -990,9 +996,18 @@ export function AgentRingLiveView({
               <div className="flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-900 p-0.5">
                 <button
                   type="button"
+                  onClick={() => setSpeed("fast")}
+                  className={`ag-btn-press rounded px-2 py-0.5 text-[11px] font-medium ${
+                    speed === "fast" ? "bg-teal-accent/20 text-teal-200" : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  Fast
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSpeed("normal")}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                    speed === "normal" ? "bg-teal-accent/20 text-teal-200" : "text-slate-400"
+                  className={`ag-btn-press rounded px-2 py-0.5 text-[11px] font-medium ${
+                    speed === "normal" ? "bg-teal-accent/20 text-teal-200" : "text-slate-400 hover:text-white"
                   }`}
                 >
                   Normal
@@ -1000,8 +1015,8 @@ export function AgentRingLiveView({
                 <button
                   type="button"
                   onClick={() => setSpeed("slow")}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                    speed === "slow" ? "bg-teal-accent/20 text-teal-200" : "text-slate-400"
+                  className={`ag-btn-press rounded px-2 py-0.5 text-[11px] font-medium ${
+                    speed === "slow" ? "bg-teal-accent/20 text-teal-200" : "text-slate-400 hover:text-white"
                   }`}
                 >
                   Slow-mo
@@ -1210,7 +1225,10 @@ export function AgentRingLiveView({
             </div>
             <div className="rounded-lg bg-navy-900 p-2.5">
               <dt className="text-[10px] text-slate-400 uppercase">Preserved</dt>
-              <dd className="mt-0.5 truncate font-mono text-xs font-semibold text-sky-200">
+              <dd
+                title={ringState.summary.preservedSteps.join(", ")}
+                className="mt-0.5 truncate font-mono text-xs font-semibold text-sky-200"
+              >
                 {ringState.summary.preservedSteps.length > 0
                   ? ringState.summary.preservedSteps.join(", ")
                   : "None"}

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
+import time
 from typing import Any
 
 import networkx as nx
@@ -47,8 +49,15 @@ def _signing_key(settings: Settings) -> bytes:
     if settings.supabase_jwt_secret is not None:
         raw = settings.supabase_jwt_secret.get_secret_value().strip()
         if len(raw) >= 16:
-            return raw.encode("utf-8")
+            return hmac.new(
+                raw.encode("utf-8"), b"agentguard-chat-action-v1", hashlib.sha256
+            ).digest()
     return _FALLBACK_KEY
+
+
+def _params_digest(params: dict[str, Any] | None) -> str:
+    canonical = json.dumps(params or {}, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
 def issue_confirmation_token(
@@ -58,10 +67,19 @@ def issue_confirmation_token(
     session_id: str,
     action_id: str,
     action_type: str,
+    execution_id: str = "",
+    user_id: str = "",
+    params: dict[str, Any] | None = None,
+    expires_at: int | None = None,
 ) -> str:
-    """Create a deterministic HMAC confirmation token bound to org, session, and action."""
-    msg = f"{org_id}|{session_id}|{action_id}|{action_type}".encode()
-    return hmac.new(_signing_key(settings), msg, hashlib.sha256).hexdigest()
+    """Create a domain-separated HMAC confirmation token bound to org/session/user/run/params."""
+    exp = int(expires_at) if expires_at is not None else int(time.time()) + 900
+    msg = (
+        f"{org_id}|{session_id}|{user_id}|{execution_id}|{action_id}|{action_type}|"
+        f"{_params_digest(params)}|{exp}"
+    ).encode()
+    sig = hmac.new(_signing_key(settings), msg, hashlib.sha256).hexdigest()
+    return f"{exp}.{sig}"
 
 
 def verify_confirmation_token(
@@ -72,16 +90,32 @@ def verify_confirmation_token(
     action_id: str,
     action_type: str,
     provided_token: str,
+    execution_id: str = "",
+    user_id: str = "",
+    params: dict[str, Any] | None = None,
 ) -> bool:
-    """Constant-time check for chat action confirmation tokens."""
+    """Constant-time, expiry-checked verification for chat action confirmation tokens."""
+    token = provided_token.strip()
+    if "." not in token:
+        return False
+    exp_raw, sig = token.split(".", 1)
+    if not exp_raw.isdigit():
+        return False
+    exp = int(exp_raw)
+    if exp < int(time.time()):
+        return False
     expected = issue_confirmation_token(
         settings=settings,
         org_id=org_id,
         session_id=session_id,
         action_id=action_id,
         action_type=action_type,
+        execution_id=execution_id,
+        user_id=user_id,
+        params=params,
+        expires_at=exp,
     )
-    return hmac.compare_digest(expected, provided_token.strip())
+    return hmac.compare_digest(expected, f"{exp}.{sig}")
 
 
 def retrieve_run_context(
@@ -144,12 +178,18 @@ def retrieve_run_context(
         .scalars()
         .all()
     )
-    incident = db.execute(
-        select(IncidentReport).where(
-            IncidentReport.org_id == org_id,
-            IncidentReport.workflow_execution_id == execution_id,
+    incident = (
+        db.execute(
+            select(IncidentReport)
+            .where(
+                IncidentReport.org_id == org_id,
+                IncidentReport.workflow_execution_id == execution_id,
+            )
+            .order_by(IncidentReport.created_at.desc())
         )
-    ).scalar_one_or_none()
+        .scalars()
+        .first()
+    )
     ops = (
         db.execute(
             select(RecoveryOperation)
@@ -255,17 +295,19 @@ def execute_confirmed_chat_action(
             f"Tier 2 re-verified claim [{target.id[:8]}] as '{out.result.status.value}': "
             f"{out.result.rationale}"
         )
-    elif action_type == "rerun_from_step":
-        step_name = str(params.get("step") or "analysis")[:32]
-        detail = f"Queued surgical rerun request from step '{step_name}' on run {execution_id[:8]}."
-    elif action_type == "exclude_source_and_rerun":
-        source_label = str(params.get("source_label") or "selected source")[:80]
+    elif action_type in {
+        "rerun_from_step",
+        "exclude_source_and_rerun",
+        "retry_fix_alternate_model",
+    }:
+        # Be strictly honest: do not claim an asynchronous rerun ran when none was queued.
         detail = (
-            f"Recorded source exclusion '{source_label}' and queued rerun on {execution_id[:8]}."
+            f"Action '{action_type}' is not automated in chat yet — open Past Runs or run a new "
+            f"task on /workspace with your updated sources/instructions (run {execution_id[:8]})."
         )
+        return {"action_type": action_type, "status": "unsupported", "detail": detail}
     else:
-        alt = settings.llm_verifier_model if mode == RuntimeMode.LIVE else "mock/alternate-model-v1"
-        detail = f"Queued retry of fix using alternate model '{alt}' on run {execution_id[:8]}."
+        raise ValueError(f"Disallowed chat action '{action_type}'.")
 
     append_audit_log(
         db,

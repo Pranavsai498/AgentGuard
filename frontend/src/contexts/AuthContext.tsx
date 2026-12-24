@@ -15,6 +15,7 @@ import {
   fetchMe,
   recordLoginEvent,
 } from "../api/client";
+import { clearSwrCache } from "../lib/swrCache";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import type { MeResponse, MembershipSummary } from "../types/api";
 
@@ -44,10 +45,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profileError, setProfileError] = useState<string | null>(null);
   const [selectedOrgId, setSelectedOrgId] = useState<string | null>(null);
   const recordedTokenRef = useRef<string | null>(null);
+  const lastUserIdRef = useRef<string | null>(null);
+  const profileReqIdRef = useRef(0);
 
-  const loadProfile = useCallback(async (token: string) => {
+  const loadProfile = useCallback(async (token: string, preserveOnTransientError = false) => {
+    const reqId = ++profileReqIdRef.current;
     try {
       const me = await fetchMe(token);
+      if (reqId !== profileReqIdRef.current) return;
       setProfile(me);
       setProfileError(null);
       setSelectedOrgId((prev) => {
@@ -57,7 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return me.memberships[0]?.org_id ?? null;
       });
     } catch (err: unknown) {
-      setProfile(null);
+      if (reqId !== profileReqIdRef.current) return;
+      const isAuthFailure =
+        err instanceof ApiClientError && (err.status === 401 || err.status === 403);
+      if (!preserveOnTransientError || isAuthFailure) {
+        setProfile(null);
+      }
       setProfileError(
         err instanceof ApiClientError
           ? err.message
@@ -75,13 +85,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     supabase.auth
       .getSession()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!mounted) return;
         setSession(data.session);
-        setLoading(false);
         if (data.session?.access_token) {
-          void loadProfile(data.session.access_token);
+          lastUserIdRef.current = data.session.user?.id ?? null;
+          await loadProfile(data.session.access_token);
         }
+        if (mounted) setLoading(false);
       })
       .catch(() => {
         if (!mounted) return;
@@ -92,19 +103,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!mounted) return;
       setSession(nextSession);
       if (!nextSession?.access_token) {
+        profileReqIdRef.current += 1;
         setProfile(null);
         setProfileError(null);
         setSelectedOrgId(null);
+        lastUserIdRef.current = null;
+        clearSwrCache();
         recordedTokenRef.current = null;
         return;
       }
+      const nextUid = nextSession.user?.id ?? null;
+      if (lastUserIdRef.current && nextUid && lastUserIdRef.current !== nextUid) {
+        clearSwrCache();
+        setSelectedOrgId(null);
+      }
+      lastUserIdRef.current = nextUid;
       if (event === "SIGNED_IN" && recordedTokenRef.current !== nextSession.access_token) {
         recordedTokenRef.current = nextSession.access_token;
         void recordLoginEvent(nextSession.access_token).catch(() => {
           // Non-fatal in UI; backend logs any auth/DB issue cleanly.
         });
       }
-      void loadProfile(nextSession.access_token);
+      void loadProfile(nextSession.access_token, event === "TOKEN_REFRESHED");
     });
 
     return () => {
@@ -131,12 +151,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-    setSelectedOrgId(null);
-    recordedTokenRef.current = null;
+    profileReqIdRef.current += 1;
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+    } catch {
+      // Clear local session state even if network sign-out fails.
+    } finally {
+      setSession(null);
+      setProfile(null);
+      setProfileError(null);
+      setSelectedOrgId(null);
+      lastUserIdRef.current = null;
+      clearSwrCache();
+      recordedTokenRef.current = null;
+    }
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -163,6 +193,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const me = await bootstrapCustomerWorkspace(session.access_token);
     setProfile(me);
+    setProfileError(null);
     if (me.memberships.length > 0) {
       setSelectedOrgId(me.memberships[0].org_id);
     }

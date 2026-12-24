@@ -58,7 +58,10 @@ def compute_customer_telemetry(
         else 0.0
     )
     total_fix_tokens = sum(i.fix_tokens_used for i in incidents)
-    provisional_rate = round(provisional_count / total_runs, 4) if total_runs else 0.0
+    provisional_runs = len(
+        {i.workflow_execution_id for i in incidents if i.final_status == "provisional"}
+    )
+    provisional_rate = round(provisional_runs / total_runs, 4) if total_runs else 0.0
 
     # Defense overhead from real stored runs (fix latency / total latency)
     total_lat = sum(float(ex.run_metadata.get("latency_ms") or 0.0) for _ci, ex in rows)

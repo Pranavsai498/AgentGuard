@@ -13,6 +13,7 @@ from fastapi import Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -132,6 +133,10 @@ class SupabaseJwtVerifier:
                 )
             else:
                 raise JwtVerificationError("Unsupported JWT algorithm.")
+        except jwt.PyJWKClientConnectionError as exc:
+            raise AuthConfigError(
+                "Authentication provider JWKS endpoint is temporarily unreachable."
+            ) from exc
         except jwt.PyJWTError as exc:
             raise JwtVerificationError("Invalid or expired authentication token.") from exc
 
@@ -167,9 +172,16 @@ def _ensure_user_profile(db: Session, user: AuthenticatedUser) -> UserProfile:
             is_active=True,
         )
         db.add(profile)
-        db.commit()
-        db.refresh(profile)
-        return profile
+        try:
+            db.commit()
+            db.refresh(profile)
+            return profile
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(UserProfile, user.user_id)
+            if existing is None:
+                raise
+            profile = existing
     if not profile.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
