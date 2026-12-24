@@ -28,7 +28,7 @@ from app.models.entities import (
     WorkflowExecution,
 )
 from app.models.entities import Claim as ClaimRow
-from app.schemas.core import AuditEventType, VerificationOutcome, VerificationStatus
+from app.schemas.core import AuditEventType, TopologyType, VerificationOutcome, VerificationStatus
 from app.security.claim_extractor import extract_claims_rule_based
 from app.security.injection_scanner import scan_untrusted_text
 from app.security.safe_math import extract_pure_arithmetic_task, format_numeric_result
@@ -332,7 +332,10 @@ def execute_customer_run(
             err_exec = db.get(WorkflowExecution, execution.id)
             if err_exec is not None and err_exec.status in {"pending", "running"}:
                 err_exec.status = "failed"
-                err_exec.error_message = str(exc)[:1000]
+                err_exec.run_metadata = {
+                    **dict(err_exec.run_metadata or {}),
+                    "error_message": str(exc)[:1000],
+                }
                 err_exec.completed_at = datetime.now(UTC)
                 db.commit()
         except Exception:
@@ -467,7 +470,7 @@ def _execute_customer_run_inner(
         else (
             RunPlanSchema(
                 complexity="simple",
-                topology="linear",
+                topology=TopologyType.LINEAR,
                 restated_request=" ".join(customer_input.task_text.split())[:1800],
                 requested_output="summary",
                 max_hops=4,

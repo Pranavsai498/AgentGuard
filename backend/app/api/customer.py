@@ -904,7 +904,7 @@ def review_customer_claim(
 
     # Customers may not self-approve prompt-injection-flagged claims; require admin/analyst.
     if body.decision == "verified" and principal.role == OrgRole.CUSTOMER:
-        prior_verifs = (
+        prior_verifs: list[Any] = list(
             db.execute(
                 select(VerificationResultRecord.reason_codes).where(
                     VerificationResultRecord.org_id == principal.org_id,

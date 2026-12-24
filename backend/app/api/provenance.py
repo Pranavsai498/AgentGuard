@@ -344,7 +344,7 @@ def list_verifications(
         db.execute(select(func.count(VerificationResultRecord.id)).where(*base_filter)).scalar_one()
         or 0
     )
-    avg_lat_raw = db.execute(
+    avg_lat_raw: float | None = db.execute(
         select(func.avg(VerificationResultRecord.latency_ms)).where(
             *base_filter, VerificationResultRecord.tier == "tier_1"
         )
