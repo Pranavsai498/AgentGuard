@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", pattern="^(DEBUG|INFO|WARNING|ERROR|CRITICAL)$")
     local_only_mode: bool = Field(default=True)
     global_kill_switch: bool = Field(default=False)
+    enable_tier1_ml: bool = Field(default=True)
 
     # Server & security controls
     backend_host: str = Field(default="127.0.0.1", min_length=1, max_length=128)

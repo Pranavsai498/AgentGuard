@@ -30,7 +30,7 @@ from app.security.rate_limit import create_limiter
 from app.security.stream_tokens import StreamTokenService
 from app.services.execution_events import ExecutionBroker
 from app.services.llm_gateway import LiteLLMGateway, ResponseCache
-from app.services.tier1_verifier import Tier1Verifier
+from app.services.tier1_verifier import Tier1MlModels, Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
 
 logger = logging.getLogger(__name__)
@@ -45,7 +45,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     jwt_verifier = SupabaseJwtVerifier(resolved_settings)
     shutdown_event = threading.Event()
 
-    tier1_verifier = Tier1Verifier()
+    tier1_verifier = Tier1Verifier(
+        ml_models=Tier1MlModels(enabled=resolved_settings.enable_tier1_ml)
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -60,7 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "auth_configured": resolved_settings.auth_configured,
             },
         )
-        if resolved_settings.app_env != AppEnvironment.TEST:
+        if resolved_settings.app_env != AppEnvironment.TEST and resolved_settings.enable_tier1_ml:
             threading.Thread(
                 target=tier1_verifier.warmup,
                 name="tier1-warmup",

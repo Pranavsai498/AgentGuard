@@ -32,20 +32,29 @@ const LONG_REQUEST_TIMEOUT_MS = 300_000;
 
 export function getApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL;
-  const candidate =
-    typeof configured === "string" && configured.trim().length > 0
-      ? configured.trim()
-      : DEFAULT_API_BASE_URL;
-
-  try {
-    const parsed = new URL(candidate);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return DEFAULT_API_BASE_URL;
+  if (typeof configured === "string" && configured.trim().length > 0) {
+    try {
+      const parsed = new URL(configured.trim());
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to environment-aware default.
     }
-    return parsed.origin;
-  } catch {
-    return DEFAULT_API_BASE_URL;
   }
+
+  // Standalone Vite dev/preview (port 5173) talks to local uvicorn on port 8000.
+  // In Vercel Services production, previews, and `vercel dev`, use same-origin relative URLs
+  // so top-level vercel.json rewrites route backend paths directly with zero CORS.
+  if (typeof window !== "undefined") {
+    const isLocalHost =
+      window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    if (!isLocalHost || window.location.port !== "5173") {
+      return "";
+    }
+  }
+
+  return DEFAULT_API_BASE_URL;
 }
 
 export class ApiClientError extends Error {

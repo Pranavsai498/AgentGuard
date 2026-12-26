@@ -83,7 +83,7 @@ export function SettingsPage({ health }: SettingsPageProps) {
       {entries.length === 0 ? (
         <EmptyState
           title="Settings unavailable"
-          description="Confirm the backend API is running on localhost:8000."
+          description="Confirm the backend API is running and reachable."
         />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

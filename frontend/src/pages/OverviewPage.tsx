@@ -121,7 +121,10 @@ export function OverviewPage({ health }: OverviewPageProps) {
         />
         <div className="rounded-xl border border-border-subtle bg-navy-900 p-5 text-sm text-slate-300">
           <p className="font-medium text-white">Target API origin</p>
-          <p className="mt-1 font-mono text-xs text-blue-accent">{getApiBaseUrl()}/health</p>
+          <p className="mt-1 font-mono text-xs text-blue-accent">
+            {getApiBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "")}
+            /health
+          </p>
         </div>
       </div>
     );
@@ -209,7 +212,9 @@ export function OverviewPage({ health }: OverviewPageProps) {
             <div className="mt-2 font-mono text-sm font-semibold text-white">
               {new Date(info.timestamp).toLocaleTimeString()}
             </div>
-            <div className="mt-1 truncate font-mono text-xs text-slate-400">{getApiBaseUrl()}</div>
+            <div className="mt-1 truncate font-mono text-xs text-slate-400">
+              {getApiBaseUrl() || (typeof window !== "undefined" ? window.location.origin : "")}
+            </div>
           </div>
         </div>
       </section>
