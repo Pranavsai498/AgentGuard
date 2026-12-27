@@ -41,6 +41,10 @@ _OUT_OF_SCOPE_PATTERNS = re.compile(
     r"(?i)(weather|stock\s+price\s+today|recipe|joke|capital\s+of|who\s+won|president|"
     r"other\s+customer|another\s+org|database\s+password|api\s+key|secret|env\s+file)"
 )
+_GREETING_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|helo+|yo+|good\s+(?:morning|afternoon|evening)|help)[\s!.?]*$",
+    re.IGNORECASE,
+)
 _GENERAL_ANSWER_PREFIX = "[General AI answer — not from stored run data]\n\n"
 _CHAT_LLM_SYSTEM_PROMPT = (
     "You are AgentGuard's internal Ask AI assistant embedded directly inside the AgentGuard "
@@ -210,7 +214,12 @@ def _answer_with_direct_llm(
         + "\n"
         + wrap_untrusted_data_block("user_question", question)
     )
-    budget = RunBudgetTracker(token_budget=16_000, time_limit_seconds=45.0)
+    budget = RunBudgetTracker(token_budget=16_000, time_limit_seconds=25.0)
+    fallback_models = (
+        (settings.llm_verifier_model,)
+        if settings.llm_verifier_model and settings.llm_verifier_model != settings.llm_default_model
+        else ()
+    )
     res = gateway.generate_structured(
         model=settings.llm_default_model,
         system_prompt=_CHAT_LLM_SYSTEM_PROMPT,
@@ -218,7 +227,9 @@ def _answer_with_direct_llm(
         output_model=_ChatLlmReply,
         seed=0,
         budget=budget,
-        max_retries=0,
+        max_retries=1,
+        max_tokens=450,
+        fallback_models=fallback_models,
     )
     if not res.output.grounded_in_run_data:
         return {
@@ -376,6 +387,17 @@ def answer_customer_question(
                     "confirmation_token": tok,
                     "status": "pending_confirmation",
                 },
+                "injection_flagged": False,
+            }
+
+    # Fast zero-LLM greeting path: respond immediately instead of waiting on a full LLM call.
+    if not execution_id and _GREETING_RE.match(text):
+        kb_hi = answer_kb_question_deterministic("hello")
+        if kb_hi is not None:
+            return {
+                "content": kb_hi,
+                "citations": [{"kind": "docs", "id": "agentguard_kb", "label": "agentguard_kb"}],
+                "pending_action": None,
                 "injection_flagged": False,
             }
 

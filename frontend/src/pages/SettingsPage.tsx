@@ -35,10 +35,19 @@ export function SettingsPage({ health }: SettingsPageProps) {
     ? [
         ["Execution Mode", settings.mode],
         ["Environment", settings.environment],
-        ["Local-Only Privacy Mode", settings.local_only_mode ? "Enabled (No External Calls)" : "Disabled"],
+        [
+          "Local-Only Privacy Mode",
+          settings.local_only_mode ? "Enabled (No External Calls)" : "Disabled",
+        ],
         ["Global Kill Switch", settings.kill_switch_active ? "ACTIVE" : "Off"],
-        ["Producer Provider / Model", `${settings.llm_default_provider} · ${settings.llm_default_model}`],
-        ["Tier 2 Verifier Provider / Model", `${settings.llm_verifier_provider} · ${settings.llm_verifier_model}`],
+        [
+          "Producer Provider / Model",
+          `${settings.llm_default_provider} · ${settings.llm_default_model}`,
+        ],
+        [
+          "Tier 2 Verifier Provider / Model",
+          `${settings.llm_verifier_provider} · ${settings.llm_verifier_model}`,
+        ],
         [
           "Verifier Independence",
           settings.allow_same_provider_verifier
@@ -49,7 +58,10 @@ export function SettingsPage({ health }: SettingsPageProps) {
         ["Database Configured", settings.database_configured ? "Yes (hidden)" : "No"],
         ["Auth Configured", settings.auth_configured ? "Yes (hidden)" : "No"],
         ["Max Hops / Max Retries", `${settings.default_max_hops} / ${settings.default_max_retries}`],
-        ["Token Budget / Time Limit", `${settings.default_max_token_budget} tok / ${settings.default_max_time_seconds} s`],
+        [
+          "Token Budget / Time Limit",
+          `${settings.default_max_token_budget} tok / ${settings.default_max_time_seconds} s`,
+        ],
         ["Default Rate Limit", settings.rate_limit_default],
       ]
     : health.data
@@ -66,15 +78,17 @@ export function SettingsPage({ health }: SettingsPageProps) {
 
   return (
     <div className="space-y-6">
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-navy-900 p-5">
+      <section className="ag-glass flex flex-wrap items-center justify-between gap-4 rounded-xl p-5">
         <div>
-          <h2 className="text-lg font-bold text-white">Runtime Settings & Safety Guardrails</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="font-heading text-lg font-semibold text-ivory">
+            Runtime Settings &amp; Safety Guardrails
+          </h2>
+          <p className="mt-0.5 text-xs text-text-muted">
             Secrets, API keys, JWT secrets, and database URLs are strictly backend-only and are
             never transmitted to the browser.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-status-healed/50 bg-status-healed/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-success/45 bg-success/10 px-3 py-1 font-heading text-[10px] font-semibold tracking-[0.1em] text-success uppercase">
           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
           Secrets Exposed: False
         </span>
@@ -88,12 +102,12 @@ export function SettingsPage({ health }: SettingsPageProps) {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {entries.map(([k, v]) => (
-            <div key={k} className="rounded-xl border border-border-subtle bg-navy-900 p-4">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400 uppercase">
-                <ShieldCheck className="h-3.5 w-3.5 text-teal-accent" aria-hidden="true" />
+            <div key={k} className="ag-panel rounded-xl p-4">
+              <div className="flex items-center gap-1.5 ag-metric-label">
+                <ShieldCheck className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
                 {k}
               </div>
-              <div className="mt-1.5 font-mono text-sm font-semibold text-white">{v}</div>
+              <div className="mt-2 font-mono text-sm font-semibold text-ivory">{v}</div>
             </div>
           ))}
         </div>

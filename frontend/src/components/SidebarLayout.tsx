@@ -37,6 +37,11 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
         (page.path === "/lab-runs" && location.pathname.startsWith("/lab-runs/")),
     ) ?? (showCustomerSidebar ? CUSTOMER_NAV_PAGES[0] : NAV_PAGES[0]);
 
+  const workspaceLabel = showCustomerSidebar ? "Customer" : "Lab";
+  const userName =
+    auth.profile?.display_name?.trim() || auth.profile?.email?.split("@")[0] || "Account";
+  const userInitial = userName.charAt(0).toUpperCase() || "A";
+
   const renderGroupedPages = (pages: typeof NAV_PAGES, closeOnClick: boolean) => {
     const groups: Array<{ name: string; items: typeof NAV_PAGES }> = [];
     for (const page of pages) {
@@ -48,13 +53,14 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
       }
     }
     return (
-      <div className="space-y-4">
-        {groups.map((grp) => (
+      <div className="space-y-5">
+        {groups.map((grp, groupIdx) => (
           <div key={grp.name}>
-            <div className="mb-1 px-3 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+            {groupIdx > 0 ? <div className="mb-4 border-t border-border-subtle/70" /> : null}
+            <div className="mb-1.5 px-3 font-heading text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
               {grp.name}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {grp.items.map((page) => {
                 const Icon = page.icon;
                 return (
@@ -69,15 +75,33 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                     }}
                     className={({ isActive }) =>
                       [
-                        "ag-btn-press flex items-center gap-2.5 rounded-lg border px-3 py-1.5 text-sm font-medium",
+                        "ag-btn-press group relative flex items-center gap-3 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors",
                         isActive
-                          ? "border-teal-accent/40 bg-teal-accent/15 text-teal-200 shadow-sm"
-                          : "border-transparent text-slate-300 hover:border-border-subtle hover:bg-navy-800/80 hover:text-white",
+                          ? "border-border-strong bg-gold/[0.09] text-gold-soft"
+                          : "border-transparent text-text-secondary hover:bg-surface-primary hover:text-ivory",
                       ].join(" ")
                     }
                   >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{page.label}</span>
+                    {({ isActive }) => (
+                      <>
+                        {isActive ? (
+                          <span
+                            aria-hidden="true"
+                            className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-full bg-gold"
+                          />
+                        ) : null}
+                        <Icon
+                          className={`h-4 w-4 shrink-0 transition-colors ${
+                            isActive
+                              ? "text-gold"
+                              : "text-text-muted group-hover:text-text-secondary"
+                          }`}
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{page.label}</span>
+                      </>
+                    )}
                   </NavLink>
                 );
               })}
@@ -89,7 +113,6 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
   };
 
   const renderModeSwitcher = (closeOnClick: boolean) => {
-    // Never show the Lab/Customer switcher to customer or viewer accounts (viewers get 403 on customer endpoints).
     if (!canSwitchToCustomer && Boolean(auth.accessToken)) {
       return null;
     }
@@ -97,17 +120,17 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
       return null;
     }
     return (
-      <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-navy-950 p-1 text-xs">
+      <div className="mb-5 grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-obsidian p-1 text-xs">
         <button
           type="button"
           onClick={() => {
             navigate("/workspace");
             if (closeOnClick) setMobileOpen(false);
           }}
-          className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+          className={`rounded-md px-2.5 py-1.5 font-heading text-[11px] font-semibold tracking-wide transition-colors ${
             showCustomerSidebar
-              ? "bg-teal-accent/20 text-teal-200 shadow-sm"
-              : "text-slate-400 hover:text-white"
+              ? "border border-border-strong bg-surface-primary text-gold-soft"
+              : "border border-transparent text-text-muted hover:text-ivory"
           }`}
         >
           Customer
@@ -118,10 +141,10 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
             navigate("/");
             if (closeOnClick) setMobileOpen(false);
           }}
-          className={`rounded-md px-2.5 py-1.5 font-semibold transition ${
+          className={`rounded-md px-2.5 py-1.5 font-heading text-[11px] font-semibold tracking-wide transition-colors ${
             !showCustomerSidebar
-              ? "bg-blue-accent/20 text-sky-200 shadow-sm"
-              : "text-slate-400 hover:text-white"
+              ? "border border-border-strong bg-surface-primary text-gold-soft"
+              : "border border-transparent text-text-muted hover:text-ivory"
           }`}
         >
           Lab
@@ -131,7 +154,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
   };
 
   const renderNavLinks = (closeOnClick: boolean) => (
-    <nav className="flex-1 overflow-y-auto px-3 py-3" aria-label="Primary navigation">
+    <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Primary navigation">
       {renderModeSwitcher(closeOnClick)}
       {showCustomerSidebar
         ? renderGroupedPages(CUSTOMER_NAV_PAGES, closeOnClick)
@@ -139,106 +162,132 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
     </nav>
   );
 
+  const renderFooter = () => (
+    <div className="border-t border-border-subtle bg-obsidian/40 p-4 text-xs">
+      {auth.accessToken && auth.profile ? (
+        <div className="mb-3 flex items-center gap-2.5 rounded-lg border border-border-subtle bg-surface-primary px-2.5 py-2">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border-strong bg-surface-secondary font-heading text-xs font-semibold text-gold-soft">
+            {userInitial}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-medium text-ivory">{userName}</div>
+            <div className="truncate text-[10px] text-text-muted capitalize">
+              {role ?? "Member"}
+            </div>
+          </div>
+        </div>
+      ) : null}
+      <div className="space-y-1.5 text-[11px] text-text-muted">
+        <div className="flex items-center justify-between">
+          <span>Platform</span>
+          <span className="font-mono text-[10px] text-text-secondary">v1.0</span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>API Status</span>
+          {health.status === "ok" ? (
+            <span className="inline-flex items-center gap-1.5 font-medium text-success">
+              <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
+              Connected
+            </span>
+          ) : health.status === "loading" ? (
+            <span className="font-medium text-info">Checking…</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 font-medium text-error">
+              <span className="h-1.5 w-1.5 rounded-full bg-error" aria-hidden="true" />
+              Unreachable
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="flex min-h-screen bg-navy-950 text-slate-100">
+    <div className="flex min-h-screen bg-obsidian text-ivory">
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border-subtle bg-navy-900/94 backdrop-blur-sm lg:flex">
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border-subtle bg-obsidian-secondary lg:flex">
         <div className="flex h-16 items-center gap-3 border-b border-border-subtle px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-teal-accent/40 bg-teal-accent/15 text-teal-accent">
-            <Shield className="h-5 w-5" aria-hidden="true" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-border-strong bg-surface-primary text-gold">
+            <Shield className="h-4.5 w-4.5" strokeWidth={1.75} aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <div className="truncate text-base font-bold tracking-tight text-white">AgentGuard</div>
-            <div className="truncate text-[11px] font-medium tracking-wider text-slate-400 uppercase">
-              Resilience Platform
+            <div className="truncate font-display text-[19px] leading-tight tracking-normal text-ivory">
+              AgentGuard
+            </div>
+            <div className="truncate font-heading text-[9.5px] font-semibold tracking-[0.18em] text-text-muted uppercase">
+              AI Resilience
             </div>
           </div>
         </div>
         {renderNavLinks(false)}
-        <div className="border-t border-border-subtle p-4 text-xs text-slate-400">
-          {role ? (
-            <div className="mb-2 flex items-center justify-between">
-              <span>Role</span>
-              <span className="rounded bg-navy-850 px-2 py-0.5 font-medium text-teal-200 capitalize">
-                {role}
-              </span>
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between">
-            <span>Build Stage</span>
-            <span className="rounded bg-status-healed/15 px-2 py-0.5 font-medium text-emerald-300">
-              v1.0 · Complete
-            </span>
-          </div>
-          <div className="mt-2 flex items-center justify-between">
-            <span>API Status</span>
-            {health.status === "ok" ? (
-              <span className="font-medium text-emerald-400">Connected</span>
-            ) : health.status === "loading" ? (
-              <span className="font-medium text-sky-300">Checking...</span>
-            ) : (
-              <span className="font-medium text-red-400">Unreachable</span>
-            )}
-          </div>
-        </div>
+        {renderFooter()}
       </aside>
 
       {/* Mobile drawer */}
       {mobileOpen ? (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-black/75 transition-opacity"
             aria-hidden="true"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 flex w-72 flex-col border-r border-border-subtle bg-navy-900">
+          <aside className="relative z-10 flex w-72 flex-col border-r border-border-subtle bg-obsidian-secondary">
             <div className="flex h-16 items-center justify-between border-b border-border-subtle px-5">
               <div className="flex items-center gap-2.5">
-                <Shield className="h-5 w-5 text-teal-accent" aria-hidden="true" />
-                <span className="text-base font-bold text-white">AgentGuard</span>
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border-strong bg-surface-primary text-gold">
+                  <Shield className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                </div>
+                <span className="font-display text-lg text-ivory">AgentGuard</span>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-navy-800 hover:text-white"
+                className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-primary hover:text-ivory"
                 aria-label="Close navigation menu"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
             {renderNavLinks(true)}
+            {renderFooter()}
           </aside>
         </div>
       ) : null}
 
       {/* Main content area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-navy-900/92 px-4 py-3 shadow-md shadow-black/25 backdrop-blur-sm sm:px-6">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-obsidian-secondary/95 px-4 py-3 backdrop-blur-sm sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="rounded-lg border border-border-subtle bg-navy-850 p-2 text-slate-200 hover:bg-navy-800 lg:hidden"
+              className="ag-btn-secondary rounded-lg p-2 lg:hidden"
               aria-label="Open navigation menu"
             >
-              <Menu className="h-5 w-5" aria-hidden="true" />
+              <Menu className="h-4.5 w-4.5" aria-hidden="true" />
             </button>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-white sm:text-xl">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 font-heading text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
+                <span>{workspaceLabel}</span>
+                <span aria-hidden="true" className="text-border-strong">
+                  /
+                </span>
+                <span className="truncate text-gold-soft">{activePage.shortTitle}</span>
+              </div>
+              <h1 className="truncate font-heading text-lg font-semibold tracking-tight text-ivory sm:text-[19px]">
                 {activePage.label}
               </h1>
-              <p className="hidden text-xs text-slate-400 sm:block">{activePage.description}</p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {health.data?.local_only_mode ? (
-              <span className="rounded-full border border-teal-accent/40 bg-teal-accent/10 px-2.5 py-1 text-xs font-medium text-teal-300">
+              <span className="rounded-full border border-border-strong bg-surface-primary px-2.5 py-1 text-[11px] font-medium text-gold-soft">
                 Local-Only
               </span>
             ) : null}
             {health.data?.kill_switch_active ? (
-              <span className="rounded-full border border-status-tainted/50 bg-status-tainted/15 px-2.5 py-1 text-xs font-semibold text-red-300 uppercase">
+              <span className="rounded-full border border-error/60 bg-error/15 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ivory uppercase">
                 Kill Switch On
               </span>
             ) : null}
@@ -249,21 +298,21 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
             <button
               type="button"
               onClick={health.refresh}
-              className="ag-btn-press inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-blue-accent/50 hover:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-blue-accent"
+              className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
               aria-label="Refresh backend health status"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${health.status === "loading" ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 text-text-secondary ${health.status === "loading" ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              Refresh
+              <span className="hidden sm:inline">Refresh</span>
             </button>
             {auth.profile && auth.profile.memberships.length > 1 ? (
               <select
                 aria-label="Select organization"
                 value={auth.selectedOrg?.org_id ?? ""}
                 onChange={(e) => auth.setSelectedOrgId(e.target.value)}
-                className="rounded-lg border border-border-subtle bg-navy-850 px-2.5 py-1.5 text-xs text-slate-200 focus:border-teal-accent focus:outline-none"
+                className="ag-input rounded-lg px-2.5 py-1.5 text-xs"
               >
                 {auth.profile.memberships.map((m) => (
                   <option key={m.org_id} value={m.org_id}>
@@ -276,16 +325,16 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               <button
                 type="button"
                 onClick={() => void auth.signOut()}
-                className="ag-btn-press inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-status-tainted/50 hover:text-red-200"
+                className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
               >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <LogOut className="h-3.5 w-3.5 text-text-secondary" aria-hidden="true" />
                 Sign Out
               </button>
             ) : (
               <button
                 type="button"
                 onClick={onOpenAuth}
-                className="ag-btn-press inline-flex items-center gap-1.5 rounded-lg border border-teal-accent/50 bg-teal-accent/15 px-3 py-1.5 text-xs font-semibold text-teal-200 hover:bg-teal-accent/25"
+                className="ag-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs"
               >
                 <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
                 Sign In

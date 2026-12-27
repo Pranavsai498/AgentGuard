@@ -10,12 +10,10 @@ import { ModeBadge } from "./ModeBadge";
 const STAGES = ["research", "analysis", "verification", "report"] as const;
 
 const NODE_COLORS: Record<string, string> = {
-  clean: "border-blue-accent/40 bg-navy-950 text-sky-200",
-  tainted: "border-status-tainted bg-status-tainted/25 text-red-100 shadow-lg shadow-red-900/40",
-  quarantined:
-    "border-status-quarantined bg-status-quarantined/25 text-orange-100 shadow-lg shadow-orange-900/40",
-  healed:
-    "border-status-healed bg-status-healed/20 text-emerald-100 shadow-lg shadow-emerald-900/30",
+  clean: "border-border-subtle bg-surface-primary text-text-secondary",
+  tainted: "border-error/70 bg-error/15 text-ivory",
+  quarantined: "border-warning/70 bg-warning/15 text-ivory",
+  healed: "border-success/70 bg-success/15 text-ivory",
 };
 
 const DEFAULT_SOURCE = "Quarterly revenue reached $12.4 million with 142 enterprise customers.";
@@ -99,18 +97,18 @@ export function SplitScreenDemo({
   return (
     <section
       aria-label="Real-Life Verification and Self-Healing Demo"
-      className="space-y-4 rounded-2xl border border-teal-accent/35 bg-navy-900 p-6 shadow-xl"
+      className="ag-glass space-y-5 rounded-xl p-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-wider text-teal-accent uppercase">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 font-heading text-[10px] font-semibold tracking-[0.14em] text-gold uppercase">
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
             Live Demo · Real Source Verification &amp; Re-Healing
           </div>
-          <h3 className="mt-1 text-xl font-bold text-white">
-            Unchecked Agent Draft vs AgentGuard Verify &amp; Re-Heal
+          <h3 className="font-display text-2xl font-normal tracking-tight text-ivory">
+            Unchecked Draft vs AgentGuard Verification
           </h3>
-          <p className="mt-0.5 text-xs text-slate-400">
+          <p className="text-xs text-text-secondary">
             No faults are injected. AgentGuard checks the agent draft against your real source text
             and heals only real mistakes.
           </p>
@@ -118,9 +116,12 @@ export function SplitScreenDemo({
         <ModeBadge mode={result ? (result.mode === "LIVE" ? "LIVE" : "MOCK") : activeMode} />
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <label htmlFor="ss-source" className="block text-[11px] font-medium text-slate-400">
+          <label
+            htmlFor="ss-source"
+            className="block font-heading text-[11px] font-semibold tracking-[0.06em] text-text-secondary uppercase"
+          >
             Trusted Source Text (ground truth document)
           </label>
           <textarea
@@ -128,33 +129,39 @@ export function SplitScreenDemo({
             rows={2}
             value={sourceText}
             onChange={(e) => setSourceText(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-border-subtle bg-navy-950 p-2.5 text-xs text-white focus:border-teal-accent focus:outline-none"
+            className="ag-input mt-1.5 w-full rounded-lg p-2.5 text-xs"
           />
         </div>
         <div>
-          <label htmlFor="ss-draft" className="block text-[11px] font-medium text-slate-400">
-            Agent Draft Output to Verify (edit to test a real mismatch or clean match)
+          <label
+            htmlFor="ss-draft"
+            className="block font-heading text-[11px] font-semibold tracking-[0.06em] text-text-secondary uppercase"
+          >
+            Agent Draft Output to Verify
           </label>
           <textarea
             id="ss-draft"
             rows={2}
             value={agentDraft}
             onChange={(e) => setAgentDraft(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-border-subtle bg-navy-950 p-2.5 text-xs text-white focus:border-teal-accent focus:outline-none"
+            className="ag-input mt-1.5 w-full rounded-lg p-2.5 text-xs"
           />
         </div>
       </div>
 
       <div className="flex flex-wrap items-end gap-3">
         <div>
-          <label htmlFor="ss-topo" className="block text-[11px] font-medium text-slate-400">
+          <label
+            htmlFor="ss-topo"
+            className="block font-heading text-[10px] font-semibold tracking-[0.1em] text-text-muted uppercase"
+          >
             Pipeline Layout
           </label>
           <select
             id="ss-topo"
             value={topology}
             onChange={(e) => setTopology(e.target.value as "linear" | "star" | "mesh")}
-            className="mt-1 rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white"
+            className="ag-input mt-1 rounded-lg px-3 py-2 text-xs"
           >
             <option value="linear">Linear</option>
             <option value="star">Star</option>
@@ -165,9 +172,9 @@ export function SplitScreenDemo({
           type="button"
           onClick={() => void handleRunDemo()}
           disabled={running || sourceText.trim().length < 5 || agentDraft.trim().length < 5}
-          className="rounded-lg bg-teal-accent px-5 py-2 text-xs font-bold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
+          className="ag-btn-primary rounded-lg px-5 py-2 text-xs disabled:opacity-50"
         >
-          {running ? "Checking & Healing..." : "Verify & Re-Heal"}
+          {running ? "Checking & Healing…" : "Verify & Re-Heal"}
         </button>
         <button
           type="button"
@@ -175,7 +182,7 @@ export function SplitScreenDemo({
             setSourceText(DEFAULT_SOURCE);
             setAgentDraft(DEFAULT_SOURCE);
           }}
-          className="rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-slate-300 hover:border-teal-accent/50"
+          className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs"
         >
           Load Clean Draft
         </button>
@@ -185,15 +192,15 @@ export function SplitScreenDemo({
             setSourceText(DEFAULT_SOURCE);
             setAgentDraft(DEFAULT_DRAFT);
           }}
-          className="rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-slate-300 hover:border-orange-400/50"
+          className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs"
         >
           Load Real Mistake Example
         </button>
       </div>
 
-      {error ? <p className="text-xs text-red-300">{error}</p> : null}
+      {error ? <p className="text-xs text-error">{error}</p> : null}
 
-      {/* Shared AgentGuard Ring Live View (idle walkthrough or real demo run events) */}
+      {/* Shared AgentGuard Ring Live View */}
       <AgentRingLiveView
         key={`demo-ring-${runCounter}`}
         events={ringEvents}
@@ -209,13 +216,13 @@ export function SplitScreenDemo({
         <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             {/* LEFT: Unprotected */}
-            <div className="space-y-3 rounded-xl border border-status-tainted/40 bg-navy-950 p-4">
+            <div className="space-y-3 rounded-xl border border-error/40 bg-obsidian p-4">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-red-300 uppercase">
+                <span className="inline-flex items-center gap-1.5 font-heading text-[11px] font-semibold tracking-[0.08em] text-error uppercase">
                   <ShieldAlert className="h-4 w-4" aria-hidden="true" />
                   Unprotected (No Verification)
                 </span>
-                <span className="font-mono text-[11px] text-slate-400">
+                <span className="font-mono text-[11px] text-text-muted">
                   {result.left_latency_ms.toFixed(2)} ms
                 </span>
               </div>
@@ -223,28 +230,28 @@ export function SplitScreenDemo({
                 {STAGES.map((stage) => (
                   <div
                     key={`left-${stage}`}
-                    className={`rounded-lg border px-2 py-3 text-center font-mono text-[11px] uppercase transition-all duration-500 ${NODE_COLORS[frame.left_nodes[stage] ?? "clean"]}`}
+                    className={`rounded-lg border px-2 py-3 text-center font-mono text-[11px] uppercase transition-colors duration-300 ${NODE_COLORS[frame.left_nodes[stage] ?? "clean"]}`}
                   >
                     <div>{stage}</div>
-                    <div className="mt-1 text-[9px] opacity-80">
+                    <div className="mt-1 text-[9px] text-text-muted">
                       {frame.left_nodes[stage] ?? "clean"}
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="rounded-lg bg-navy-900 p-2.5 text-xs text-slate-200">
-                <strong className="text-red-300">Delivered:</strong> {result.agent_draft}
+              <div className="rounded-lg border border-border-subtle bg-obsidian-secondary p-3 text-xs text-text-secondary">
+                <strong className="text-error">Delivered:</strong> {result.agent_draft}
               </div>
             </div>
 
             {/* RIGHT: AgentGuard */}
-            <div className="space-y-3 rounded-xl border border-status-healed/40 bg-navy-950 p-4">
+            <div className="space-y-3 rounded-xl border border-success/40 bg-obsidian p-4">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 uppercase">
+                <span className="inline-flex items-center gap-1.5 font-heading text-[11px] font-semibold tracking-[0.08em] text-success uppercase">
                   <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   AgentGuard (Verify &amp; Re-Heal)
                 </span>
-                <span className="font-mono text-[11px] text-slate-400">
+                <span className="font-mono text-[11px] text-text-muted">
                   {result.right_latency_ms.toFixed(2)} ms
                 </span>
               </div>
@@ -252,21 +259,19 @@ export function SplitScreenDemo({
                 {STAGES.map((stage) => (
                   <div
                     key={`right-${stage}`}
-                    className={`rounded-lg border px-2 py-3 text-center font-mono text-[11px] uppercase transition-all duration-500 ${NODE_COLORS[frame.right_nodes[stage] ?? "clean"]}`}
+                    className={`rounded-lg border px-2 py-3 text-center font-mono text-[11px] uppercase transition-colors duration-300 ${NODE_COLORS[frame.right_nodes[stage] ?? "clean"]}`}
                   >
                     <div>{stage}</div>
-                    <div className="mt-1 text-[9px] opacity-80">
+                    <div className="mt-1 text-[9px] text-text-muted">
                       {frame.right_nodes[stage] ?? "clean"}
                     </div>
                   </div>
                 ))}
               </div>
-              <div className="rounded-lg bg-navy-900 p-2.5 text-xs text-slate-200">
+              <div className="rounded-lg border border-border-subtle bg-obsidian-secondary p-3 text-xs text-text-secondary">
                 <strong
                   className={
-                    result.right_detected && !result.right_healed
-                      ? "text-amber-300"
-                      : "text-emerald-300"
+                    result.right_detected && !result.right_healed ? "text-warning" : "text-success"
                   }
                 >
                   {result.right_detected
@@ -280,9 +285,9 @@ export function SplitScreenDemo({
             </div>
           </div>
 
-          <div className="space-y-2 rounded-xl border border-border-subtle bg-navy-950 p-4">
+          <div className="space-y-2 rounded-xl border border-border-subtle bg-obsidian p-4">
             <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-white">
+              <span className="font-semibold text-ivory">
                 Step {frameIdx + 1}/{result.frames.length}: {frame.title}
               </span>
               <button
@@ -295,7 +300,7 @@ export function SplitScreenDemo({
                     setPlaying((p) => !p);
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded border border-border-subtle bg-navy-900 px-2.5 py-1 text-[11px] text-slate-200"
+                className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px]"
               >
                 {playing ? (
                   <>
@@ -308,7 +313,7 @@ export function SplitScreenDemo({
                 )}
               </button>
             </div>
-            <p className="text-xs text-slate-300">{frame.description}</p>
+            <p className="text-xs text-text-secondary">{frame.description}</p>
             <input
               type="range"
               aria-label="Replay timeline slider"
@@ -319,7 +324,7 @@ export function SplitScreenDemo({
                 setPlaying(false);
                 setFrameIdx(Number(e.target.value));
               }}
-              className="w-full accent-teal-accent"
+              className="w-full accent-gold"
             />
           </div>
         </div>

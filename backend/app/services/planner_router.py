@@ -164,23 +164,36 @@ def _build_deterministic_plan(
     task_text: str,
     complexity: TaskComplexity,
     requested_output: str,
+    source_count: int = 0,
 ) -> RunPlanSchema:
     restated = " ".join(task_text.split())[:1800]
     if complexity == "simple":
-        steps = [
-            PlannedAgentStep(
-                agent_role="research",
-                step_order=0,
-                instruction="Extract direct facts from provided sources for the request.",
-                uses_sources=True,
-            ),
-            PlannedAgentStep(
-                agent_role="report",
-                step_order=1,
-                instruction=f"Write a concise {requested_output} from extracted facts only.",
-                uses_sources=True,
-            ),
-        ]
+        if source_count == 0:
+            steps = [
+                PlannedAgentStep(
+                    agent_role="synthesizer",
+                    step_order=0,
+                    instruction=(
+                        f"Write a concise, honest {requested_output} without inventing facts."
+                    ),
+                    uses_sources=False,
+                ),
+            ]
+        else:
+            steps = [
+                PlannedAgentStep(
+                    agent_role="research",
+                    step_order=0,
+                    instruction="Extract direct facts from provided sources for the request.",
+                    uses_sources=True,
+                ),
+                PlannedAgentStep(
+                    agent_role="report",
+                    step_order=1,
+                    instruction=f"Write a concise {requested_output} from extracted facts only.",
+                    uses_sources=True,
+                ),
+            ]
         topology = TopologyType.LINEAR
     elif complexity == "standard":
         steps = [
@@ -313,4 +326,5 @@ def create_run_plan(
         task_text=task_text,
         complexity=complexity,
         requested_output=requested_output,
+        source_count=source_count,
     )

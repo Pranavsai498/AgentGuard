@@ -148,16 +148,17 @@ export function LabRunsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-navy-900 px-4 py-3 text-xs text-slate-300">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-obsidian-secondary px-4 py-3 text-xs text-text-secondary">
         <span>
-          Showing <strong className="text-white">{runs.length}</strong> lab-only run(s). Customer
-          runs stay separated under <strong className="text-teal-200">Customer → Past Runs</strong>.
+          Showing <strong className="text-ivory">{runs.length}</strong> lab-only run(s). Customer
+          runs stay separated under <strong className="text-gold-soft">Customer → Past Runs</strong>
+          .
         </span>
         <Link
           to="/provenance-dag"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-950 px-3 py-1.5 font-medium text-teal-200 hover:border-teal-accent/50"
+          className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-gold-soft"
         >
-          <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+          <GitBranch className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
           Open Claim Map
         </Link>
       </div>
@@ -181,34 +182,31 @@ export function LabRunsPage() {
             const isLoadingDetail = detailLoadingId === run.id;
             const isCompleted = run.status === "completed";
             return (
-              <div
-                key={run.id}
-                className="ag-glass rounded-2xl p-4"
-              >
+              <div key={run.id} className="ag-glass rounded-xl p-4">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-semibold text-teal-300">
+                      <span className="font-mono text-xs font-semibold text-gold-soft">
                         {run.id.slice(0, 8)}
                       </span>
-                      <span className="truncate text-sm font-semibold text-white">
+                      <span className="truncate font-heading text-sm font-semibold text-ivory">
                         {run.task_preview || "Lab workflow execution"}
                       </span>
-                      <span className="rounded-full border border-border-subtle bg-navy-850 px-2 py-0.5 text-[10px] text-slate-300 uppercase">
+                      <span className="rounded-full border border-border-subtle bg-surface-primary px-2 py-0.5 text-[10px] text-text-secondary uppercase">
                         {run.topology} · seed #{run.seed}
                       </span>
-                      <span className="rounded-full border border-border-subtle bg-navy-950 px-2 py-0.5 text-[10px] font-semibold text-sky-300 uppercase">
+                      <span className="rounded-full border border-border-subtle bg-obsidian px-2 py-0.5 font-mono text-[10px] font-semibold text-info uppercase">
                         {run.mode}
                       </span>
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-text-muted">
                       <span
                         className={`inline-flex items-center gap-1 font-medium ${
                           isCompleted
-                            ? "text-emerald-300"
+                            ? "text-success"
                             : run.status === "failed"
-                              ? "text-red-300"
-                              : "text-orange-300"
+                              ? "text-error"
+                              : "text-warning"
                         }`}
                       >
                         {isCompleted ? (
@@ -218,7 +216,7 @@ export function LabRunsPage() {
                         )}
                         {run.status}
                       </span>
-                      <span>
+                      <span className="font-mono text-[11px]">
                         {run.tokens_used.toLocaleString()} / {run.token_budget.toLocaleString()} tok
                       </span>
                       <span>{new Date(run.created_at).toLocaleString()}</span>
@@ -228,7 +226,7 @@ export function LabRunsPage() {
                     <button
                       type="button"
                       onClick={() => void toggleExpand(run.id)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-teal-200 hover:border-teal-accent/50"
+                      className="ag-btn-secondary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs text-gold-soft"
                     >
                       {isOpen ? "Hide" : "Inspect"}
                       {isOpen ? (
@@ -242,7 +240,7 @@ export function LabRunsPage() {
                         type="button"
                         disabled={deletingId === run.id}
                         onClick={() => void handleDelete(run.id)}
-                        className="rounded-lg border border-border-subtle bg-navy-850 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300 disabled:opacity-50"
+                        className="ag-btn-secondary rounded-lg p-1.5 text-text-muted hover:border-error/50 hover:text-error disabled:opacity-50"
                         aria-label="Delete lab run from history"
                         title="Deletes this lab run and its linked steps, evidence, claims, and checks (security log is kept)."
                       >
@@ -257,51 +255,49 @@ export function LabRunsPage() {
                     {isLoadingDetail ? (
                       <LoadingState label="Loading steps and evidence..." />
                     ) : detailError && !detail ? (
-                      <p className="text-red-300">{detailError}</p>
+                      <p className="text-error">{detailError}</p>
                     ) : detail ? (
                       <>
                         {detail.task_prompt ? (
                           <div>
-                            <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                              Task Prompt
-                            </div>
-                            <p className="mt-1 whitespace-pre-wrap rounded-xl border border-border-subtle bg-navy-950 p-3 text-slate-200">
+                            <div className="ag-metric-label">Task Prompt</div>
+                            <p className="mt-1.5 whitespace-pre-wrap rounded-lg border border-border-subtle bg-obsidian p-3 text-text-secondary">
                               {detail.task_prompt}
                             </p>
                           </div>
                         ) : null}
 
                         {detail.error_message ? (
-                          <div className="rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-red-200">
+                          <div className="rounded-lg border border-error/45 bg-error/10 p-3 text-ivory">
                             {detail.error_message}
                           </div>
                         ) : null}
 
                         <div>
-                          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                            <Layers className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
+                          <div className="mb-2 flex items-center gap-1.5 ag-metric-label">
+                            <Layers className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
                             Agent Steps ({detail.steps.length})
                           </div>
                           {detail.steps.length === 0 ? (
-                            <p className="text-slate-400">No step records stored for this run.</p>
+                            <p className="text-text-muted">No step records stored for this run.</p>
                           ) : (
                             <div className="space-y-2">
                               {detail.steps.map((st, idx) => (
                                 <div
                                   key={st.id}
-                                  className="rounded-xl border border-border-subtle bg-navy-950 p-3"
+                                  className="rounded-lg border border-border-subtle bg-obsidian p-3"
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-white">
+                                    <span className="font-semibold text-ivory">
                                       {idx + 1}. {st.agent_role}
                                     </span>
-                                    <span className="inline-flex items-center gap-2 text-[11px] text-slate-400">
+                                    <span className="inline-flex items-center gap-2 font-mono text-[10px] text-text-muted">
                                       <Clock className="h-3 w-3" aria-hidden="true" />
                                       {formatDuration(st.latency_ms)} · {st.tokens_used} tok ·{" "}
                                       {st.status}
                                     </span>
                                   </div>
-                                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-[11px] text-slate-300">
+                                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-[11px] text-text-secondary">
                                     {summarizeStepOutput(st.output_summary)}
                                   </p>
                                 </div>
@@ -312,25 +308,25 @@ export function LabRunsPage() {
 
                         {detail.evidence.length > 0 ? (
                           <div>
-                            <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                              <FileText className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+                            <div className="mb-2 flex items-center gap-1.5 ag-metric-label">
+                              <FileText className="h-3.5 w-3.5 text-info" aria-hidden="true" />
                               Captured Evidence ({detail.evidence.length})
                             </div>
                             <div className="space-y-2">
                               {detail.evidence.map((ev) => (
                                 <div
                                   key={ev.id}
-                                  className="rounded-xl border border-border-subtle bg-navy-950 p-3"
+                                  className="rounded-lg border border-border-subtle bg-obsidian p-3"
                                 >
                                   <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-white">
+                                    <span className="font-semibold text-ivory">
                                       {ev.source_id} ({ev.source_type})
                                     </span>
-                                    <span className="font-mono text-[10px] text-slate-400">
+                                    <span className="font-mono text-[10px] text-text-muted">
                                       sha256:{ev.raw_payload_sha256.slice(0, 12)}
                                     </span>
                                   </div>
-                                  <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap text-[11px] text-slate-300">
+                                  <p className="mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap text-[11px] text-text-secondary">
                                     {ev.snippet}
                                   </p>
                                 </div>

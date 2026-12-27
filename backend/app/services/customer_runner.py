@@ -631,8 +631,8 @@ def _execute_customer_run_inner(
                 output_model=_StepOut,
                 seed=seed + step.step_order,
                 budget=budget,
-                max_retries=2,
-                max_tokens=700,
+                max_retries=1,
+                max_tokens=350 if plan.complexity == "simple" else 700,
                 fallback_models=fallback_models,
             )
             step_model_used = res.model
@@ -907,7 +907,7 @@ def _execute_customer_run_inner(
             tuple[str, tuple[float, ...], tuple[str, ...], str], tuple[str, Any]
         ] = {}
         failure_reasons: dict[tuple[str, tuple[float, ...], tuple[str, ...], str], str] = {}
-        wave_size = 2
+        wave_size = 4
         for idx in range(0, len(unique_jobs), wave_size):
             if tier2_billing_error is not None:
                 break

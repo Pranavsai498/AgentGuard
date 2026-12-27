@@ -54,12 +54,12 @@ function formatTierLabel(tier: string): string {
 
 function statusPillClasses(status: string): string {
   if (status === "verified" || status === "clean" || status === "fixed_and_verified") {
-    return "border-status-healed/35 bg-status-healed/15 text-emerald-200";
+    return "border-success/45 bg-success/10 text-success";
   }
   if (status === "rejected") {
-    return "border-status-tainted/40 bg-status-tainted/15 text-red-200";
+    return "border-error/45 bg-error/10 text-error";
   }
-  return "border-status-quarantined/40 bg-status-quarantined/15 text-orange-200";
+  return "border-warning/45 bg-warning/10 text-warning";
 }
 
 function humanProtectionTitle(status: string): string {
@@ -205,13 +205,11 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
   const isTrivialStub = (text: string): boolean => {
     const clean = text.replace(/\s+/g, " ").trim();
     if (!clean) return true;
-    // Never hide short factual claims that carry numbers, currency, or percentages.
     if (/\d/.test(clean)) return false;
     if (clean.length < 12) return true;
     return /^[A-Za-z\s/()&-]+:\s*$/.test(clean);
   };
 
-  // Strip only bullet/list markers, NEVER bare leading digits like "12%" vs "18%".
   const normalizeClaimKey = (text: string): string =>
     text
       .toLowerCase()
@@ -254,36 +252,34 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
 
   return (
     <div className="space-y-6">
-      {/* Top breadcrumb & quick metadata */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to={backPath}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-300 hover:underline"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-gold-soft hover:underline"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           Back to Past Runs
         </Link>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="rounded-full border border-border-subtle bg-navy-900 px-2.5 py-0.5 font-mono text-slate-300">
+          <span className="rounded-full border border-border-subtle bg-obsidian-secondary px-2.5 py-0.5 font-mono text-text-secondary">
             Run {run.execution_id.slice(0, 8)}
           </span>
-          <span className="rounded-full border border-border-subtle bg-navy-900 px-2.5 py-0.5 text-slate-300">
+          <span className="rounded-full border border-border-subtle bg-obsidian-secondary px-2.5 py-0.5 text-text-secondary">
             {formatRoleLabel(run.complexity)} · {formatRoleLabel(run.topology)} ·{" "}
             {formatRoleLabel(run.protection_level)}
           </span>
-          <span className="rounded-full border border-border-subtle bg-navy-900 px-2.5 py-0.5 font-semibold text-teal-200">
+          <span className="rounded-full border border-border-strong bg-surface-primary px-2.5 py-0.5 font-mono font-semibold text-gold-soft">
             {run.mode}
           </span>
         </div>
       </div>
 
-      {/* Status verdict banner */}
       {isAllVerified ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-status-healed/35 bg-status-healed/10 px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/40 bg-success/10 px-5 py-4">
           <div className="flex items-start gap-3">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
             <div>
-              <p className="text-sm font-semibold text-emerald-100">
+              <p className="text-sm font-semibold text-ivory">
                 {run.calm_message ??
                   (run.protection_status === "fixed_and_verified"
                     ? `Issue caught, repaired, and re-verified (${run.claims_verified}/${run.claims_total} claims verified).`
@@ -291,7 +287,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                       ? `Checked ${run.claims_total} claims against your sources: all verified.`
                       : `${run.claims_verified} of ${run.claims_total} claims verified.`)}
               </p>
-              <p className="mt-0.5 text-xs text-emerald-200/80">
+              <p className="mt-0.5 text-xs text-text-secondary">
                 No unsupported facts or unverified numbers remain in this answer.
               </p>
             </div>
@@ -299,23 +295,23 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           {isLabAdmin ? (
             <Link
               to="/provenance-dag"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-navy-950/60 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:border-emerald-300/60"
+              className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs text-gold-soft"
             >
-              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              <GitBranch className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
               Open Claim Map
             </Link>
           ) : null}
         </div>
       ) : (
-        <div className="flex items-start gap-3 rounded-2xl border border-status-quarantined/45 bg-status-quarantined/10 px-5 py-4">
-          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-orange-400" aria-hidden="true" />
+        <div className="flex items-start gap-3 rounded-xl border border-warning/45 bg-warning/10 px-5 py-4">
+          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
           <div>
-            <p className="text-sm font-semibold text-orange-100">
+            <p className="text-sm font-semibold text-ivory">
               {pendingApprovalGroups.length > 0
                 ? `${pendingApprovalGroups.length} item(s) need your approval before treating this output as verified.`
                 : `${run.claims_flagged} of ${run.claims_total} claim(s) were rejected or remain unverified.`}
             </p>
-            <p className="mt-0.5 text-xs text-orange-200/80">
+            <p className="mt-0.5 text-xs text-text-secondary">
               Review flagged items below — AgentGuard never marks uncertain claims as verified
               automatically.
             </p>
@@ -325,53 +321,52 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
 
       {reviewError ? (
         <div
-          className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200"
+          className="rounded-lg border border-error/45 bg-error/10 px-4 py-3 text-xs text-ivory"
           role="alert"
         >
           {reviewError}
         </div>
       ) : null}
 
-      {/* Inline Human Approval queue (shown FIRST whenever human review is needed) */}
       {pendingApprovalGroups.length > 0 ? (
-        <section className="rounded-2xl border border-status-quarantined/50 bg-navy-900 p-5">
+        <section className="ag-glass rounded-xl border-warning/45 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <UserCheck className="h-5 w-5 text-orange-400" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-white">
+              <UserCheck className="h-4.5 w-4.5 text-warning" aria-hidden="true" />
+              <h2 className="font-heading text-sm font-semibold text-ivory">
                 Human Approval Needed ({pendingApprovalGroups.length})
               </h2>
             </div>
-            <span className="text-[11px] text-orange-200/80">
+            <span className="text-[11px] text-text-muted">
               Only unique uncertain factual claims appear here — duplicates are grouped.
             </span>
           </div>
-          <div className="mt-3 space-y-2.5">
+          <div className="mt-3.5 space-y-2.5">
             {pendingApprovalGroups.map(({ representative: cl, claimIds }) => {
               const latest = latestVerifByClaim.get(cl.id);
               const busy = reviewingClaimId === claimIds[0];
               return (
                 <div
                   key={cl.id}
-                  className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-navy-950 p-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
+                  className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-obsidian p-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-muted">
                       <span className="font-mono">{cl.id.slice(0, 8)}</span>
                       <span>·</span>
                       <span>{formatRoleLabel(cl.origin_agent)}</span>
                       {claimIds.length > 1 ? (
-                        <span className="rounded bg-navy-850 px-1.5 py-0.5 text-[10px] text-slate-300">
+                        <span className="rounded border border-border-subtle bg-surface-primary px-1.5 py-0.5 text-[10px] text-text-secondary">
                           ×{claimIds.length} copies
                         </span>
                       ) : null}
-                      <span className="rounded border border-status-quarantined/40 bg-status-quarantined/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-300 uppercase">
+                      <span className="rounded border border-warning/45 bg-warning/10 px-1.5 py-0.5 text-[10px] font-semibold text-warning uppercase">
                         {cl.verification_status.replaceAll("_", " ")}
                       </span>
                     </div>
-                    <p className="whitespace-pre-wrap text-sm text-slate-100">{cl.statement}</p>
+                    <p className="whitespace-pre-wrap text-sm text-ivory">{cl.statement}</p>
                     {latest ? (
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-text-muted">
                         {latest.reason_codes.length > 0 ? `${latest.reason_codes.join(", ")} — ` : ""}
                         {latest.rationale}
                       </p>
@@ -383,18 +378,18 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         type="button"
                         disabled={busy}
                         onClick={() => void handleReviewGroup(claimIds, "verified")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-status-healed/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-status-healed/30 disabled:opacity-60"
+                        className="inline-flex items-center gap-1 rounded-lg border border-success/50 bg-success/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-success/25 disabled:opacity-60"
                       >
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        {busy ? "Saving..." : "Approve"}
+                        <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                        {busy ? "Saving…" : "Approve"}
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleReviewGroup(claimIds, "rejected")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-status-tainted/20 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-status-tainted/30 disabled:opacity-60"
+                        className="inline-flex items-center gap-1 rounded-lg border border-error/50 bg-error/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-error/25 disabled:opacity-60"
                       >
-                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        <X className="h-3.5 w-3.5 text-error" aria-hidden="true" />
                         Reject
                       </button>
                     </div>
@@ -406,7 +401,6 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         </section>
       ) : null}
 
-      {/* Shared AgentGuard Ring Live / Replay View (strictly from real stored run events) */}
       <AgentRingLiveView
         events={ringEvents}
         topology={ringTopology}
@@ -417,66 +411,70 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         title="AgentGuard Ring · Run Replay"
       />
 
-      {/* At-a-glance KPI summary */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <div className="rounded-xl border border-border-subtle bg-navy-900 p-3.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <ShieldCheck className="h-3.5 w-3.5 text-teal-300" aria-hidden="true" />
+        <div className="ag-panel rounded-xl p-4">
+          <div className="flex items-center gap-1.5 ag-metric-label">
+            <ShieldCheck className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
             Status
           </div>
-          <div className="mt-1.5">
+          <div className="mt-2">
             <span
-              className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusPillClasses(run.protection_status)}`}
+              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusPillClasses(run.protection_status)}`}
             >
               {humanProtectionTitle(run.protection_status)}
             </span>
           </div>
         </div>
-        <div className="rounded-xl border border-border-subtle bg-navy-900 p-3.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+        <div className="ag-panel rounded-xl p-4">
+          <div className="flex items-center gap-1.5 ag-metric-label">
+            <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />
             Claims Verified
           </div>
-          <p className="mt-1 text-lg font-bold text-white">
+          <p className="mt-1.5 font-heading text-xl font-semibold tabular-nums text-ivory">
             {run.claims_verified}
-            <span className="text-sm font-normal text-slate-400"> / {run.claims_total}</span>
+            <span className="text-sm font-normal text-text-muted"> / {run.claims_total}</span>
           </p>
         </div>
-        <div className="rounded-xl border border-border-subtle bg-navy-900 p-3.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Clock className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+        <div className="ag-panel rounded-xl p-4">
+          <div className="flex items-center gap-1.5 ag-metric-label">
+            <Clock className="h-3.5 w-3.5 text-info" aria-hidden="true" />
             Total Time
           </div>
-          <p className="mt-1 text-lg font-bold text-white">{formatDuration(run.latency_ms)}</p>
+          <p className="mt-1.5 font-heading text-xl font-semibold tabular-nums text-ivory">
+            {formatDuration(run.latency_ms)}
+          </p>
         </div>
-        <div className="rounded-xl border border-border-subtle bg-navy-900 p-3.5">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <Sparkles className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
+        <div className="ag-panel rounded-xl p-4">
+          <div className="flex items-center gap-1.5 ag-metric-label">
+            <Sparkles className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
             Tokens Used
           </div>
-          <p className="mt-1 text-lg font-bold text-white">{run.tokens_used.toLocaleString()}</p>
+          <p className="mt-1.5 font-heading text-xl font-semibold tabular-nums text-gold-soft">
+            {run.tokens_used.toLocaleString()}
+          </p>
         </div>
-        <div className="col-span-2 rounded-xl border border-border-subtle bg-navy-900 p-3.5 lg:col-span-1">
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-            <ShieldAlert className="h-3.5 w-3.5 text-red-400" aria-hidden="true" />
+        <div className="ag-panel col-span-2 rounded-xl p-4 lg:col-span-1">
+          <div className="flex items-center gap-1.5 ag-metric-label">
+            <ShieldAlert className="h-3.5 w-3.5 text-error" aria-hidden="true" />
             Attacks Blocked
           </div>
-          <p className="mt-1 text-lg font-bold text-white">{run.injection_findings.length}</p>
+          <p className="mt-1.5 font-heading text-xl font-semibold tabular-nums text-ivory">
+            {run.injection_findings.length}
+          </p>
         </div>
       </div>
 
-      {/* Main Answer & Task Card */}
-      <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5">
+      <section className="ag-glass rounded-xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-white">Verified Answer</h2>
+          <h2 className="font-display text-xl font-normal text-ivory">Verified Answer</h2>
           <button
             type="button"
             onClick={() => void handleCopyAnswer()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-teal-accent/50 hover:text-white"
+            className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
           >
             {copiedAnswer ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                 Copied
               </>
             ) : (
@@ -487,27 +485,26 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             )}
           </button>
         </div>
-        <div className="mt-2.5 whitespace-pre-wrap rounded-xl border border-teal-accent/25 bg-navy-950 p-4 text-sm leading-relaxed text-white">
+        <div className="mt-3 whitespace-pre-wrap rounded-lg border border-border-strong bg-obsidian p-4 text-sm leading-relaxed text-ivory">
           {run.answer_text}
         </div>
-        <div className="mt-4 border-t border-border-subtle pt-3">
-          <div className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Your Request
-          </div>
-          <p className="mt-1 whitespace-pre-wrap text-xs text-slate-200">{run.task_text}</p>
+        <div className="mt-4 border-t border-border-subtle pt-3.5">
+          <div className="ag-metric-label">Your Request</div>
+          <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
+            {run.task_text}
+          </p>
         </div>
       </section>
 
-      {/* Detailed Prompt-Injection Guard Card */}
       {run.injection_findings.length > 0 ? (
-        <section className="rounded-2xl border border-red-500/40 bg-red-500/10 p-5 text-xs text-red-100">
+        <section className="rounded-xl border border-error/45 bg-error/[0.07] p-5 text-xs text-ivory">
           <div className="flex items-start gap-2.5">
-            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-400" aria-hidden="true" />
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-error" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <h2 className="text-sm font-semibold text-red-100">
+              <h2 className="font-heading text-sm font-semibold text-ivory">
                 Hidden Prompt-Injection Attempt Blocked ({run.injection_findings.length})
               </h2>
-              <p className="mt-0.5 text-xs text-red-200/85">
+              <p className="mt-0.5 text-xs text-text-secondary">
                 AgentGuard isolated suspicious instructions inside your untrusted input as plain
                 data so they could not alter your answer. Logged safely to Security Log.
               </p>
@@ -523,21 +520,23 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                   return (
                     <div
                       key={`${origin}-${idx}`}
-                      className="rounded-xl border border-red-500/30 bg-navy-950/75 p-3"
+                      className="rounded-lg border border-error/30 bg-obsidian p-3"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-red-200">Source: {origin}</span>
+                        <span className="font-semibold text-ivory">Source: {origin}</span>
                         {styles.map((st) => (
                           <span
                             key={st}
-                            className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] text-red-200"
+                            className="rounded border border-error/40 bg-error/15 px-1.5 py-0.5 font-mono text-[10px] text-ivory"
                           >
                             {st}
                           </span>
                         ))}
                       </div>
                       {reasons.length > 0 ? (
-                        <p className="mt-1 text-[11px] text-slate-300">{reasons.join(" · ")}</p>
+                        <p className="mt-1 text-[11px] text-text-secondary">
+                          {reasons.join(" · ")}
+                        </p>
                       ) : null}
                     </div>
                   );
@@ -549,28 +548,27 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
       ) : null}
 
       {run.incident ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success/40 bg-success/10 px-4 py-3 text-xs text-ivory">
           <span>
             Issue caught and recorded:{" "}
             <strong>{run.incident.root_cause_kind.replaceAll("_", " ")}</strong> (
             {humanProtectionTitle(run.incident.final_status)})
           </span>
-          <Link to="/incidents" className="font-semibold text-teal-300 hover:underline">
+          <Link to="/incidents" className="font-semibold text-gold-soft hover:underline">
             View Issues &amp; Fixes →
           </Link>
         </div>
       ) : null}
 
-      {/* Visual Step-by-Step Pipeline Timeline */}
-      <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5">
+      <section className="ag-glass rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Layers className="h-4.5 w-4.5 text-teal-accent" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-white">
+            <Layers className="h-4 w-4 text-gold" aria-hidden="true" />
+            <h2 className="font-heading text-sm font-semibold text-ivory">
               How Your AI Team Solved It ({run.steps.length} steps)
             </h2>
           </div>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-[11px] text-text-muted">
             Click any step to expand its full output
           </span>
         </div>
@@ -582,26 +580,26 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             return (
               <div
                 key={st.id}
-                className="rounded-xl border border-border-subtle bg-navy-950 p-3.5 text-xs"
+                className="rounded-lg border border-border-subtle bg-obsidian p-3.5 text-xs"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-teal-accent/40 bg-teal-accent/15 text-[11px] font-bold text-teal-200">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border-strong bg-surface-primary font-mono text-[11px] font-semibold text-gold-soft">
                       {idx + 1}
                     </span>
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-white">
+                        <span className="font-heading text-sm font-semibold text-ivory">
                           {formatRoleLabel(st.agent_role)}
                         </span>
-                        <span className="rounded-full border border-status-healed/30 bg-status-healed/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200 capitalize">
+                        <span className="rounded-full border border-success/40 bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success capitalize">
                           {st.status}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-slate-400">{roleDesc}</p>
+                      <p className="mt-0.5 text-[11px] text-text-muted">{roleDesc}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                  <div className="flex items-center gap-3 font-mono text-[11px] text-text-muted">
                     <span>{formatDuration(st.latency_ms)}</span>
                     <span>·</span>
                     <span>{st.tokens_used} tokens</span>
@@ -611,7 +609,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         onClick={() =>
                           setExpandedSteps((prev) => ({ ...prev, [st.id]: !prev[st.id] }))
                         }
-                        className="inline-flex items-center gap-0.5 text-teal-300 hover:underline"
+                        className="inline-flex items-center gap-0.5 font-sans text-gold-soft hover:underline"
                       >
                         {isOpen ? (
                           <>
@@ -626,7 +624,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     ) : null}
                   </div>
                 </div>
-                <p className="mt-2.5 whitespace-pre-wrap rounded-lg border border-border-subtle/70 bg-navy-900/70 p-2.5 text-xs text-slate-200">
+                <p className="mt-2.5 whitespace-pre-wrap rounded-lg border border-border-subtle/70 bg-obsidian-secondary p-3 text-xs leading-relaxed text-text-secondary">
                   {isOpen ? fullText : st.preview}
                 </p>
               </div>
@@ -635,20 +633,19 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         </div>
       </section>
 
-      {/* Fact-Check Breakdown */}
-      <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5">
+      <section className="ag-glass rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4.5 w-4.5 text-emerald-400" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-white">
+            <ShieldCheck className="h-4 w-4 text-success" aria-hidden="true" />
+            <h2 className="font-heading text-sm font-semibold text-ivory">
               Fact-by-Fact Verification ({run.claims.length})
             </h2>
           </div>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-[11px] text-text-muted">
             Every key claim checked directly against your sources
           </span>
         </div>
-        <div className="mt-3 space-y-2.5">
+        <div className="mt-3.5 space-y-2.5">
           {run.claims.map((cl) => {
             const latest = latestVerifByClaim.get(cl.id);
             const busy = reviewingClaimId === cl.id;
@@ -660,7 +657,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             return (
               <div
                 key={cl.id}
-                className="rounded-xl border border-border-subtle bg-navy-950 p-3.5 text-xs"
+                className="rounded-lg border border-border-subtle bg-obsidian p-4 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -669,16 +666,16 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     >
                       {cl.verification_status.replaceAll("_", " ")}
                     </span>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-[11px] text-text-muted">
                       From {formatRoleLabel(cl.origin_agent)}
                     </span>
                     {latest ? (
-                      <span className="rounded bg-navy-900 px-1.5 py-0.5 text-[10px] text-sky-300">
+                      <span className="rounded border border-border-subtle bg-surface-primary px-1.5 py-0.5 text-[10px] text-info">
                         {formatTierLabel(latest.tier)}
                       </span>
                     ) : null}
                     {humanReviewed ? (
-                      <span className="rounded bg-blue-accent/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 uppercase">
+                      <span className="rounded border border-info/40 bg-info/10 px-1.5 py-0.5 text-[10px] font-semibold text-info uppercase">
                         {latest?.status === "rejected" ? "Human Rejected" : "Human Approved"}
                       </span>
                     ) : null}
@@ -688,7 +685,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     onClick={() =>
                       setExpandedClaims((prev) => ({ ...prev, [cl.id]: !prev[cl.id] }))
                     }
-                    className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-teal-300"
+                    className="inline-flex items-center gap-0.5 text-[11px] text-text-muted hover:text-gold-soft"
                   >
                     {showTech ? "Hide technical details" : "Technical details"}
                     {showTech ? (
@@ -699,39 +696,39 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                   </button>
                 </div>
 
-                <p className="mt-2 whitespace-pre-wrap text-sm font-medium text-white">
+                <p className="mt-2.5 whitespace-pre-wrap text-sm font-medium text-ivory">
                   {cl.statement}
                 </p>
-                <p className="mt-1 text-xs text-slate-300">{summarizePlainRationale(latest)}</p>
+                <p className="mt-1 text-xs text-text-secondary">{summarizePlainRationale(latest)}</p>
 
                 {latest ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[10px]">
                     {latest.numeric_check_passed === true ? (
-                      <span className="rounded border border-status-healed/30 bg-status-healed/10 px-1.5 py-0.5 text-emerald-200">
+                      <span className="rounded border border-success/40 bg-success/10 px-1.5 py-0.5 text-success">
                         ✓ Numbers match
                       </span>
                     ) : latest.numeric_check_passed === false ? (
-                      <span className="rounded border border-status-tainted/40 bg-status-tainted/15 px-1.5 py-0.5 text-red-200">
+                      <span className="rounded border border-error/40 bg-error/10 px-1.5 py-0.5 text-error">
                         ✗ Number mismatch
                       </span>
                     ) : null}
                     {latest.evidence_anchored ? (
-                      <span className="rounded border border-teal-accent/30 bg-teal-accent/10 px-1.5 py-0.5 text-teal-200">
+                      <span className="rounded border border-border-strong bg-surface-primary px-1.5 py-0.5 text-gold-soft">
                         ✓ Source linked{sourceLabels.length > 0 ? `: ${sourceLabels[0]}` : ""}
                       </span>
                     ) : (
-                      <span className="rounded border border-status-quarantined/35 bg-status-quarantined/10 px-1.5 py-0.5 text-orange-200">
+                      <span className="rounded border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-warning">
                         ! No source linked
                       </span>
                     )}
-                    <span className="text-slate-400">
+                    <span className="font-mono text-text-muted">
                       Checked in {formatDuration(latest.latency_ms)}
                     </span>
                   </div>
                 ) : null}
 
                 {showTech ? (
-                  <div className="mt-2.5 rounded-lg border border-border-subtle bg-navy-900 p-2.5 font-mono text-[11px] text-slate-300">
+                  <div className="mt-2.5 rounded-lg border border-border-subtle bg-obsidian-secondary p-3 font-mono text-[11px] text-text-secondary">
                     <div>Claim ID: {cl.id}</div>
                     {latest ? (
                       <>
@@ -742,7 +739,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         {latest.reason_codes.length > 0 ? (
                           <div>Reason codes: {latest.reason_codes.join(", ")}</div>
                         ) : null}
-                        <div className="mt-1 whitespace-pre-wrap font-sans text-slate-400">
+                        <div className="mt-1 whitespace-pre-wrap font-sans text-text-muted">
                           {latest.rationale}
                         </div>
                       </>
@@ -751,14 +748,14 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                 ) : null}
 
                 {canReview && cl.verification_status !== "verified" ? (
-                  <div className="mt-2.5 flex items-center gap-2">
+                  <div className="mt-3 flex items-center gap-2">
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleReview(cl.id, "verified")}
-                      className="inline-flex items-center gap-1 rounded-md border border-status-healed/40 bg-status-healed/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-status-healed/20 disabled:opacity-60"
+                      className="inline-flex items-center gap-1 rounded-md border border-success/45 bg-success/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-success/20 disabled:opacity-60"
                     >
-                      <Check className="h-3 w-3" aria-hidden="true" />
+                      <Check className="h-3 w-3 text-success" aria-hidden="true" />
                       Approve
                     </button>
                     {cl.verification_status !== "rejected" ? (
@@ -766,9 +763,9 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         type="button"
                         disabled={busy}
                         onClick={() => void handleReview(cl.id, "rejected")}
-                        className="inline-flex items-center gap-1 rounded-md border border-status-tainted/40 bg-status-tainted/10 px-2.5 py-1 text-[11px] font-semibold text-red-200 hover:bg-status-tainted/20 disabled:opacity-60"
+                        className="inline-flex items-center gap-1 rounded-md border border-error/45 bg-error/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-error/20 disabled:opacity-60"
                       >
-                        <X className="h-3 w-3" aria-hidden="true" />
+                        <X className="h-3 w-3 text-error" aria-hidden="true" />
                         Reject
                       </button>
                     ) : null}
@@ -780,21 +777,20 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         </div>
       </section>
 
-      {/* Collapsible Attached Sources Checked Against */}
       {run.sources.length > 0 ? (
-        <section className="rounded-2xl border border-border-subtle bg-navy-900 p-5">
+        <section className="ag-glass rounded-xl p-5">
           <button
             type="button"
             onClick={() => setShowSources((prev) => !prev)}
             className="flex w-full items-center justify-between gap-2 text-left"
           >
             <div className="flex items-center gap-2">
-              <FileText className="h-4.5 w-4.5 text-sky-400" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-white">
+              <FileText className="h-4 w-4 text-info" aria-hidden="true" />
+              <h2 className="font-heading text-sm font-semibold text-ivory">
                 Sources Checked Against ({run.sources.length})
               </h2>
             </div>
-            <span className="inline-flex items-center gap-1 text-xs text-teal-300">
+            <span className="inline-flex items-center gap-1 text-xs text-gold-soft">
               {showSources ? "Hide sources" : "Show sources"}
               {showSources ? (
                 <ChevronUp className="h-4 w-4" aria-hidden="true" />
@@ -808,15 +804,15 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
               {run.sources.map((src) => (
                 <div
                   key={src.id}
-                  className="rounded-xl border border-border-subtle bg-navy-950 p-3 text-xs"
+                  className="rounded-lg border border-border-subtle bg-obsidian p-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-white">{src.label}</span>
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="font-semibold text-ivory">{src.label}</span>
+                    <span className="font-mono text-[10px] text-text-muted">
                       {src.source_type} · sha256:{src.raw_payload_sha256.slice(0, 12)}
                     </span>
                   </div>
-                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-[11px] text-slate-300">
+                  <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap text-[11px] text-text-secondary">
                     {src.snippet}
                   </p>
                 </div>

@@ -7,12 +7,12 @@ interface LoadingStateProps {
 export function LoadingState({ label = "Loading module state..." }: LoadingStateProps) {
   return (
     <div
-      className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-navy-900/70 p-8 text-center"
+      className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-obsidian-secondary p-8 text-center"
       role="status"
       aria-live="polite"
     >
-      <Loader2 className="h-7 w-7 animate-spin text-teal-accent" aria-hidden="true" />
-      <p className="text-sm font-medium text-slate-300">{label}</p>
+      <Loader2 className="h-6 w-6 animate-spin text-gold" aria-hidden="true" />
+      <p className="text-sm font-medium text-text-secondary">{label}</p>
     </div>
   );
 }
@@ -25,16 +25,16 @@ interface EmptyStateProps {
 
 export function EmptyState({ title, description, phaseNote }: EmptyStateProps) {
   return (
-    <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border-subtle bg-navy-900/50 p-8 text-center">
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-teal-accent/30 bg-teal-accent/10 text-teal-accent">
-        <Inbox className="h-6 w-6" aria-hidden="true" />
+    <div className="flex min-h-[220px] flex-col items-center justify-center gap-3.5 rounded-xl border border-dashed border-border-subtle bg-obsidian-secondary p-8 text-center">
+      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-border-strong bg-surface-primary text-gold">
+        <Inbox className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
       </div>
       <div className="max-w-lg space-y-1.5">
-        <h3 className="text-base font-semibold text-slate-100">{title}</h3>
-        <p className="text-sm leading-relaxed text-slate-400">{description}</p>
+        <h3 className="font-heading text-base font-semibold text-ivory">{title}</h3>
+        <p className="text-sm leading-relaxed text-text-secondary">{description}</p>
       </div>
       {phaseNote ? (
-        <span className="mt-1 rounded-full border border-purple-accent/40 bg-purple-accent/10 px-3 py-1 text-xs font-medium text-purple-300">
+        <span className="mt-1 rounded-full border border-border-strong bg-surface-primary px-3 py-1 font-heading text-[10px] font-semibold tracking-[0.1em] text-gold-soft uppercase">
           {phaseNote}
         </span>
       ) : null}
@@ -55,23 +55,23 @@ export function ErrorState({
 }: ErrorStateProps) {
   return (
     <div
-      className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border border-status-tainted/40 bg-status-tainted/10 p-8 text-center"
+      className="flex min-h-[220px] flex-col items-center justify-center gap-4 rounded-xl border border-error/45 bg-error/[0.07] p-8 text-center"
       role="alert"
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-status-tainted/40 bg-status-tainted/15 text-red-400">
-        <AlertTriangle className="h-6 w-6" aria-hidden="true" />
+      <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-error/45 bg-surface-primary text-error">
+        <AlertTriangle className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
       </div>
       <div className="max-w-lg space-y-1.5">
-        <h3 className="text-base font-semibold text-red-200">{title}</h3>
-        <p className="text-sm leading-relaxed text-red-100/80">{message}</p>
+        <h3 className="font-heading text-base font-semibold text-ivory">{title}</h3>
+        <p className="text-sm leading-relaxed text-text-secondary">{message}</p>
       </div>
       {onRetry ? (
         <button
           type="button"
           onClick={onRetry}
-          className="inline-flex items-center gap-2 rounded-lg border border-red-400/50 bg-navy-900 px-4 py-2 text-sm font-medium text-red-200 transition hover:bg-red-500/20 focus:outline-none focus:ring-2 focus:ring-red-400"
+          className="ag-btn-secondary inline-flex items-center gap-2 rounded-lg border-error/45 px-4 py-2 text-xs text-ivory"
         >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          <RefreshCw className="h-3.5 w-3.5 text-error" aria-hidden="true" />
           Retry
         </button>
       ) : null}

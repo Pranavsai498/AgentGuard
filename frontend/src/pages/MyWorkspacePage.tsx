@@ -102,7 +102,10 @@ export function MyWorkspacePage({
       ? latestRun.topology
       : "linear";
   const ringRoles = useMemo(
-    () => (latestRun && latestRun.steps.length > 0 ? latestRun.steps.map((s) => s.agent_role) : undefined),
+    () =>
+      latestRun && latestRun.steps.length > 0
+        ? latestRun.steps.map((s) => s.agent_role)
+        : undefined,
     [latestRun],
   );
 
@@ -154,12 +157,10 @@ export function MyWorkspacePage({
     const isTrivialStub = (text: string): boolean => {
       const clean = text.replace(/\s+/g, " ").trim();
       if (!clean) return true;
-      // Never hide short factual claims that carry numbers, currency, or percentages.
       if (/\d/.test(clean)) return false;
       if (clean.length < 12) return true;
       return /^[A-Za-z\s/()&-]+:\s*$/.test(clean);
     };
-    // Strip only bullet/list markers, NEVER bare leading digits like "12%" vs "18%".
     const normalizeKey = (text: string): string =>
       text
         .toLowerCase()
@@ -215,7 +216,7 @@ export function MyWorkspacePage({
 
   if (!auth.accessToken) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-5">
         <EmptyState
           title="Welcome to AgentGuard Customer Mode"
           description="Sign in or sign up to run tasks against your own documents with zero forced faults, real verification, and active fixing."
@@ -225,7 +226,7 @@ export function MyWorkspacePage({
           <button
             type="button"
             onClick={onOpenAuth}
-            className="rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300"
+            className="ag-btn-primary rounded-lg px-5 py-2.5 text-sm"
           >
             Sign In / Create Account
           </button>
@@ -236,12 +237,14 @@ export function MyWorkspacePage({
 
   if (!auth.selectedOrg) {
     return (
-      <div className="rounded-2xl border border-border-subtle bg-navy-900 p-8 text-center">
-        <h2 className="text-lg font-semibold text-white">Create Your Customer Workspace</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
+      <div className="ag-glass rounded-xl p-8 text-center">
+        <h2 className="font-display text-2xl font-normal text-ivory">
+          Create Your Customer Workspace
+        </h2>
+        <p className="mx-auto mt-2 max-w-md text-sm text-text-secondary">
           Your account needs a tenant-isolated workspace and daily usage quota before starting runs.
         </p>
-        {error ? <p className="mt-3 text-xs text-red-300">{error}</p> : null}
+        {error ? <p className="mt-3 text-xs text-error">{error}</p> : null}
         <button
           type="button"
           disabled={bootstrapping}
@@ -256,9 +259,9 @@ export function MyWorkspacePage({
               })
               .finally(() => setBootstrapping(false));
           }}
-          className="mt-5 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 transition hover:bg-teal-300 disabled:opacity-50"
+          className="ag-btn-primary mt-5 rounded-lg px-5 py-2.5 text-sm disabled:opacity-50"
         >
-          {bootstrapping ? "Creating..." : "Create Workspace"}
+          {bootstrapping ? "Creating…" : "Create Workspace"}
         </button>
       </div>
     );
@@ -306,7 +309,14 @@ export function MyWorkspacePage({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || uploading || fetchingUrl || !auth.accessToken || !auth.selectedOrg || taskText.trim().length < 5) {
+    if (
+      submitting ||
+      uploading ||
+      fetchingUrl ||
+      !auth.accessToken ||
+      !auth.selectedOrg ||
+      taskText.trim().length < 5
+    ) {
       return;
     }
     const orgId = auth.selectedOrg.org_id;
@@ -344,9 +354,13 @@ export function MyWorkspacePage({
   return (
     <div className="space-y-6">
       {auth.selectedOrg ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-navy-900 px-4 py-2.5 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-obsidian-secondary px-4 py-2.5 text-xs text-text-secondary">
           <span>
-            Workspace: <strong className="text-white">{auth.selectedOrg.org_name}</strong>
+            Workspace:{" "}
+            <strong className="font-semibold text-ivory">{auth.selectedOrg.org_name}</strong>
+          </span>
+          <span className="font-heading text-[10px] font-semibold tracking-[0.12em] text-text-muted uppercase">
+            Tenant-Isolated · Zero Injected Faults
           </span>
         </div>
       ) : null}
@@ -361,14 +375,16 @@ export function MyWorkspacePage({
               setPastedSources([{ label: ex.sourceLabel, text: ex.sourceText }]);
               setPastedText("");
             }}
-            className="rounded-xl border border-border-subtle bg-navy-900 p-4 text-left transition hover:border-teal-accent/50 hover:bg-navy-850"
+            className="ag-panel group rounded-xl p-4 text-left transition-colors hover:bg-surface-secondary"
           >
-            <div className="flex items-center gap-2 text-xs font-semibold text-teal-300">
+            <div className="flex items-center gap-2 font-heading text-[10px] font-semibold tracking-[0.12em] text-gold uppercase">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               Example Task
             </div>
-            <div className="mt-1.5 text-sm font-medium text-white">{ex.title}</div>
-            <p className="mt-1 line-clamp-2 text-xs text-slate-400">{ex.task}</p>
+            <div className="mt-2 font-heading text-sm font-semibold text-ivory group-hover:text-gold-soft">
+              {ex.title}
+            </div>
+            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-text-muted">{ex.task}</p>
           </button>
         ))}
       </div>
@@ -376,40 +392,46 @@ export function MyWorkspacePage({
       {error ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-tainted/45 bg-status-tainted/10 px-4 py-3 text-xs text-red-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-error/45 bg-error/10 px-4 py-3 text-xs text-ivory"
         >
           <span>{error}</span>
           <button
             type="button"
             onClick={() => setError(null)}
-            className="rounded-md border border-red-400/40 px-2.5 py-1 text-[11px] font-medium hover:bg-red-500/20"
+            className="ag-btn-secondary rounded-md border-error/40 px-2.5 py-1 text-[11px]"
           >
             Dismiss
           </button>
         </div>
       ) : null}
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5 rounded-2xl border border-border-subtle bg-navy-900 p-6">
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="ag-glass space-y-5 rounded-xl p-6"
+      >
         <div>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <label htmlFor="customer-task" className="block text-sm font-semibold text-white">
+              <label
+                htmlFor="customer-task"
+                className="block font-heading text-sm font-semibold text-ivory"
+              >
                 What should your AI team work on?
               </label>
-              <p className="mt-0.5 text-xs text-slate-400">
+              <p className="mt-0.5 text-xs text-text-muted">
                 Treated strictly as untrusted data. No faults are injected in customer runs.
               </p>
             </div>
-            <div className="flex items-center gap-2 rounded-xl border border-teal-accent/30 bg-navy-950 px-3 py-1.5 text-xs">
-              <ShieldCheck className="h-4 w-4 text-teal-300" aria-hidden="true" />
-              <label htmlFor="protection-level" className="font-medium text-slate-300">
+            <div className="flex items-center gap-2 rounded-lg border border-border-strong bg-obsidian px-3 py-1.5 text-xs">
+              <ShieldCheck className="h-4 w-4 text-gold" aria-hidden="true" />
+              <label htmlFor="protection-level" className="font-medium text-text-secondary">
                 Protection:
               </label>
               <select
                 id="protection-level"
                 value={protectionLevel}
                 onChange={(e) => setProtectionLevel(e.target.value as "standard" | "strict")}
-                className="rounded-lg border border-border-subtle bg-navy-900 px-2.5 py-1 text-xs font-medium text-white focus:border-teal-accent focus:outline-none"
+                className="ag-input rounded-md px-2.5 py-1 text-xs font-medium"
               >
                 <option value="standard">Standard (Tier 1)</option>
                 <option value="strict">Strict (Tier 1 + Tier 2)</option>
@@ -425,15 +447,13 @@ export function MyWorkspacePage({
             value={taskText}
             onChange={(e) => setTaskText(e.target.value)}
             placeholder="Describe your task clearly..."
-            className="mt-2 w-full rounded-xl border border-border-subtle bg-navy-950 p-3 text-sm text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
+            className="ag-input mt-2.5 w-full rounded-lg p-3.5 text-sm"
           />
         </div>
 
         <div className="grid gap-5 lg:grid-cols-2">
-          <div className="space-y-3 rounded-xl border border-border-subtle bg-navy-950/70 p-4">
-            <div className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
-              Paste Text Sources
-            </div>
+          <div className="space-y-3 rounded-lg border border-border-subtle bg-obsidian p-4">
+            <div className="ag-metric-label">Paste Text Sources</div>
             <input
               type="text"
               value={pastedLabel}
@@ -445,35 +465,35 @@ export function MyWorkspacePage({
                 }
               }}
               placeholder="Source label"
-              className="w-full rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs text-white focus:border-teal-accent focus:outline-none"
+              className="ag-input w-full rounded-lg px-3 py-2 text-xs"
             />
             <textarea
               rows={3}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
               placeholder="Paste reference notes, policies, or report excerpts..."
-              className="w-full rounded-lg border border-border-subtle bg-navy-900 p-2.5 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
+              className="ag-input w-full rounded-lg p-2.5 text-xs"
             />
             <button
               type="button"
               onClick={handleAddSource}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-teal-accent/50"
+              className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
               Add Source
             </button>
             {pastedSources.map((src, idx) => (
               <div
                 key={`${src.label}-${idx}`}
-                className="flex items-center justify-between rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs"
+                className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-primary px-3 py-1.5 text-xs"
               >
-                <span className="truncate text-slate-200">
-                  {src.label} ({src.text.length} chars)
+                <span className="truncate text-ivory">
+                  {src.label} <span className="text-text-muted">({src.text.length} chars)</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setPastedSources((p) => p.filter((_, i) => i !== idx))}
-                  className="text-slate-400 hover:text-red-300"
+                  className="text-text-muted transition hover:text-error"
                   aria-label="Remove source"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -482,13 +502,13 @@ export function MyWorkspacePage({
             ))}
           </div>
 
-          <div className="space-y-3 rounded-xl border border-border-subtle bg-navy-950/70 p-4">
-            <div className="text-xs font-semibold tracking-wider text-slate-300 uppercase">
-              Upload Files &amp; Public URLs
-            </div>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-subtle bg-navy-900 px-3 py-3 text-xs text-slate-300 hover:border-teal-accent/50">
-              <FileUp className="h-4 w-4 text-teal-300" aria-hidden="true" />
-              <span>{uploading ? "Validating & scanning..." : "Upload .txt, .csv, .pdf, or .docx"}</span>
+          <div className="space-y-3 rounded-lg border border-border-subtle bg-obsidian p-4">
+            <div className="ag-metric-label">Upload Files &amp; Public URLs</div>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong bg-surface-primary px-3 py-3.5 text-xs text-text-secondary transition-colors hover:border-gold hover:text-ivory">
+              <FileUp className="h-4 w-4 text-gold" aria-hidden="true" />
+              <span>
+                {uploading ? "Validating & scanning…" : "Upload .txt, .csv, .pdf, or .docx"}
+              </span>
               <input
                 type="file"
                 accept=".txt,.csv,.pdf,.docx"
@@ -509,32 +529,34 @@ export function MyWorkspacePage({
                   }
                 }}
                 placeholder="https://example.com/public-doc.txt"
-                className="min-w-0 flex-1 rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-teal-accent focus:outline-none"
+                className="ag-input min-w-0 flex-1 rounded-lg px-3 py-2 text-xs"
               />
               <button
                 type="button"
                 disabled={fetchingUrl}
                 onClick={() => void handleFetchUrl()}
-                className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-850 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-teal-accent/50"
+                className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs"
               >
-                <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                {fetchingUrl ? "..." : "Fetch"}
+                <Globe className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
+                {fetchingUrl ? "…" : "Fetch"}
               </button>
             </div>
 
             {uploadedFiles.map((f) => (
               <div
                 key={f.file_id}
-                className="flex items-center justify-between rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs"
+                className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-primary px-3 py-1.5 text-xs"
               >
-                <span className="truncate text-slate-200">
-                  {f.safe_filename} ({f.detected_type})
-                  {f.injection_flagged ? " · Injection flagged" : ""}
+                <span className="truncate text-ivory">
+                  {f.safe_filename} <span className="text-text-muted">({f.detected_type})</span>
+                  {f.injection_flagged ? (
+                    <span className="ml-1.5 text-error">· Injection flagged</span>
+                  ) : null}
                 </span>
                 <button
                   type="button"
                   onClick={() => setUploadedFiles((p) => p.filter((x) => x.file_id !== f.file_id))}
-                  className="text-slate-400 hover:text-red-300"
+                  className="text-text-muted transition hover:text-error"
                   aria-label="Remove file"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -544,16 +566,18 @@ export function MyWorkspacePage({
             {fetchedSources.map((u, idx) => (
               <div
                 key={`${u.final_url}-${u.raw_sha256}-${idx}`}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-navy-900 px-3 py-1.5 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-primary px-3 py-1.5 text-xs"
               >
-                <span className="truncate text-slate-200">
+                <span className="truncate text-ivory">
                   {u.final_url}
-                  {u.injection_flagged ? " · Injection flagged" : ""}
+                  {u.injection_flagged ? (
+                    <span className="ml-1.5 text-error">· Injection flagged</span>
+                  ) : null}
                 </span>
                 <button
                   type="button"
                   onClick={() => setFetchedSources((p) => p.filter((_, i) => i !== idx))}
-                  className="shrink-0 text-slate-400 hover:text-red-300"
+                  className="shrink-0 text-text-muted transition hover:text-error"
                   aria-label="Remove fetched URL"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -564,22 +588,20 @@ export function MyWorkspacePage({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
-          <div className="min-w-0 flex-1 space-y-1">
-            <span className="block text-xs text-slate-400">
-              {protectionLevel === "strict"
-                ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
-                : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
-            </span>
-          </div>
+          <span className="min-w-0 flex-1 text-xs text-text-muted">
+            {protectionLevel === "strict"
+              ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
+              : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
+          </span>
           <button
             type="submit"
             disabled={submitting || uploading || fetchingUrl || taskText.trim().length < 5}
-            className="ag-btn-press inline-flex shrink-0 items-center gap-2 rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 hover:bg-teal-300 disabled:opacity-50"
+            className="ag-btn-primary inline-flex shrink-0 items-center gap-2 rounded-lg px-6 py-2.5 text-sm disabled:opacity-50"
           >
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Running &amp; verifying...
+                Running &amp; verifying…
               </>
             ) : (
               "Start Run"
@@ -592,9 +614,9 @@ export function MyWorkspacePage({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-3 rounded-xl border border-sky-400/40 bg-sky-500/10 px-4 py-3 text-xs text-sky-100"
+          className="flex items-center gap-3 rounded-lg border border-info/45 bg-info/10 px-4 py-3 text-xs text-ivory"
         >
-          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-300" aria-hidden="true" />
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-info" aria-hidden="true" />
           <span>
             Your AI team is running and AgentGuard is verifying claims against your sources. Complex
             LIVE tasks can take 30–120 seconds — stay on this page to see the ring replay and final
@@ -603,7 +625,6 @@ export function MyWorkspacePage({
         </div>
       ) : null}
 
-      {/* Shared AgentGuard Ring right on Customer New Task (idle walkthrough or live run result) */}
       <div>
         <AgentRingLiveView
           key={latestRun ? `${latestRun.execution_id}-${reviewRevision}` : "idle"}
@@ -618,26 +639,25 @@ export function MyWorkspacePage({
         />
       </div>
 
-      {/* Final Answer anchored clearly at the bottom of the page */}
       {latestRun ? (
         <section
           id="final-answer"
           ref={answerRef}
           aria-label="Final Answer"
-          className="ag-glass space-y-4 rounded-2xl border border-teal-accent/35 p-6"
+          className="ag-glass space-y-4 rounded-xl border-border-strong p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-bold text-white">Final Answer</h2>
+            <h2 className="font-display text-xl font-normal text-ivory">Final Answer</h2>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+              <span className="rounded-full border border-border-subtle bg-obsidian px-2.5 py-0.5 font-mono text-[11px] text-gold-soft">
                 {latestRun.claims_verified}/{latestRun.claims_total} claims verified
               </span>
-              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+              <span className="rounded-full border border-border-subtle bg-obsidian px-2.5 py-0.5 font-mono text-[11px] text-text-secondary">
                 {latestRun.latency_ms >= 1000
                   ? `${(latestRun.latency_ms / 1000).toFixed(1)} s`
                   : `${latestRun.latency_ms.toFixed(0)} ms`}
               </span>
-              <span className="rounded-full border border-border-subtle bg-navy-950 px-2.5 py-0.5 text-slate-300">
+              <span className="rounded-full border border-border-subtle bg-obsidian px-2.5 py-0.5 font-mono text-[11px] text-text-secondary">
                 {latestRun.tokens_used.toLocaleString()} tok
               </span>
               <button
@@ -651,11 +671,11 @@ export function MyWorkspacePage({
                     // Clipboard may be restricted in headless contexts.
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-border-subtle bg-navy-950 px-2.5 py-1 font-medium text-slate-200 hover:border-teal-accent/50"
+                className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs"
               >
                 {copiedAnswer ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+                    <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
                     Copied
                   </>
                 ) : (
@@ -669,9 +689,9 @@ export function MyWorkspacePage({
           </div>
 
           {["clean", "verified", "fixed_and_verified"].includes(latestRun.protection_status) ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-healed/30 bg-status-healed/10 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-sm text-emerald-200">
-                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success/40 bg-success/10 px-4 py-3">
+              <div className="flex items-center gap-2.5 text-sm text-ivory">
+                <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-success" aria-hidden="true" />
                 <span>
                   {latestRun.calm_message ??
                     (latestRun.protection_status === "fixed_and_verified"
@@ -684,15 +704,15 @@ export function MyWorkspacePage({
               <button
                 type="button"
                 onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
-                className="text-xs font-semibold text-teal-300 hover:underline"
+                className="text-xs font-semibold text-gold-soft hover:underline"
               >
                 View full details
               </button>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-quarantined/40 bg-status-quarantined/10 px-4 py-3">
-              <div className="flex items-center gap-2.5 text-sm text-orange-200">
-                <TriangleAlert className="h-5 w-5 shrink-0 text-orange-400" aria-hidden="true" />
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/45 bg-warning/10 px-4 py-3">
+              <div className="flex items-center gap-2.5 text-sm text-ivory">
+                <TriangleAlert className="h-4.5 w-4.5 shrink-0 text-warning" aria-hidden="true" />
                 <span>
                   {pendingApprovalGroups.length > 0
                     ? `${pendingApprovalGroups.length} item(s) need your approval right below before treating this output as verified.`
@@ -702,7 +722,7 @@ export function MyWorkspacePage({
               <button
                 type="button"
                 onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
-                className="text-xs font-medium text-slate-300 hover:text-teal-300 hover:underline"
+                className="text-xs font-medium text-text-secondary hover:text-gold-soft hover:underline"
               >
                 Open in Past Runs
               </button>
@@ -712,20 +732,20 @@ export function MyWorkspacePage({
           {reviewError ? (
             <div
               role="alert"
-              className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200"
+              className="rounded-lg border border-error/45 bg-error/10 px-4 py-2.5 text-xs text-ivory"
             >
               {reviewError}
             </div>
           ) : null}
 
           {pendingApprovalGroups.length > 0 ? (
-            <div className="rounded-xl border border-status-quarantined/45 bg-navy-950/90 p-4">
+            <div className="rounded-lg border border-warning/40 bg-obsidian p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <UserCheck className="h-4.5 w-4.5 text-orange-400" aria-hidden="true" />
+                <div className="flex items-center gap-2 font-heading text-sm font-semibold text-ivory">
+                  <UserCheck className="h-4.5 w-4.5 text-warning" aria-hidden="true" />
                   Human Approval Needed ({pendingApprovalGroups.length})
                 </div>
-                <span className="text-[11px] text-orange-200/80">
+                <span className="text-[11px] text-text-muted">
                   Approve or reject here — the AgentGuard Ring replays automatically after saving.
                 </span>
               </div>
@@ -736,22 +756,22 @@ export function MyWorkspacePage({
                   return (
                     <div
                       key={cl.id}
-                      className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-navy-900 p-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
+                      className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface-primary p-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
                     >
                       <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-text-muted">
                           <span>{cl.id.slice(0, 8)}</span>
                           <span>·</span>
                           <span>{cl.origin_agent}</span>
                           {claimIds.length > 1 ? (
-                            <span className="rounded bg-navy-850 px-1.5 py-0.5 text-[10px] text-slate-300">
+                            <span className="rounded border border-border-subtle bg-obsidian px-1.5 py-0.5 text-[10px] text-text-secondary">
                               ×{claimIds.length} copies
                             </span>
                           ) : null}
                         </div>
-                        <p className="whitespace-pre-wrap text-sm text-slate-100">{cl.statement}</p>
+                        <p className="whitespace-pre-wrap text-sm text-ivory">{cl.statement}</p>
                         {latestV ? (
-                          <p className="text-[11px] text-slate-400">{latestV.rationale}</p>
+                          <p className="text-[11px] text-text-muted">{latestV.rationale}</p>
                         ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
@@ -759,18 +779,18 @@ export function MyWorkspacePage({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleReviewGroup(claimIds, "verified")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-status-healed/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-status-healed/30 disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-success/50 bg-success/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-success/25 disabled:opacity-60"
                         >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          {busy ? "Saving..." : "Approve"}
+                          <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                          {busy ? "Saving…" : "Approve"}
                         </button>
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleReviewGroup(claimIds, "rejected")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-status-tainted/20 px-3 py-1.5 text-xs font-semibold text-red-200 hover:bg-status-tainted/30 disabled:opacity-60"
+                          className="inline-flex items-center gap-1 rounded-lg border border-error/50 bg-error/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-error/25 disabled:opacity-60"
                         >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          <X className="h-3.5 w-3.5 text-error" aria-hidden="true" />
                           Reject
                         </button>
                       </div>
@@ -781,7 +801,7 @@ export function MyWorkspacePage({
             </div>
           ) : null}
 
-          <div className="whitespace-pre-wrap rounded-xl border border-teal-accent/25 bg-navy-950 p-5 text-sm leading-relaxed text-white">
+          <div className="whitespace-pre-wrap rounded-lg border border-border-strong bg-obsidian p-5 text-sm leading-relaxed text-ivory">
             {latestRun.answer_text}
           </div>
         </section>

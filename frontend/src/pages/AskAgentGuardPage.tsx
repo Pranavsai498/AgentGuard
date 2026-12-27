@@ -36,12 +36,14 @@ export function AskAgentGuardPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-navy-900 px-4 py-3 text-xs">
-        <span className="text-slate-300">Scope chat to a run (or leave global for any question):</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-obsidian-secondary px-4 py-3 text-xs">
+        <span className="text-text-secondary">
+          Scope chat to a run (or leave global for any question):
+        </span>
         <select
           value={selectedRunId}
           onChange={(e) => setSelectedRunId(e.target.value)}
-          className="max-w-sm rounded-lg border border-border-subtle bg-navy-950 px-3 py-1.5 text-xs text-white focus:border-teal-accent focus:outline-none"
+          className="ag-input max-w-sm rounded-lg px-3 py-1.5 text-xs"
         >
           <option value="">Global Workspace (Metrics &amp; General Q&amp;A)</option>
           {runs.map((r) => (
@@ -54,9 +56,7 @@ export function AskAgentGuardPage() {
       <RunChatPanel
         executionId={selectedRunId || null}
         title={
-          selectedRunId
-            ? `Ask AI · Run ${selectedRunId.slice(0, 8)}`
-            : "Ask AI · Workspace Chat"
+          selectedRunId ? `Ask AI · Run ${selectedRunId.slice(0, 8)}` : "Ask AI · Workspace Chat"
         }
       />
     </div>

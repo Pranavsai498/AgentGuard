@@ -234,7 +234,6 @@ def send_chat_message(
         injection_flagged=False,
     )
     db.add(user_msg)
-    db.flush()
 
     reply = answer_customer_question(
         db=db,
@@ -260,8 +259,6 @@ def send_chat_message(
     )
     db.add(assistant_msg)
     db.commit()
-    db.refresh(user_msg)
-    db.refresh(assistant_msg)
     return [_msg_to_resp(user_msg), _msg_to_resp(assistant_msg)]
 
 

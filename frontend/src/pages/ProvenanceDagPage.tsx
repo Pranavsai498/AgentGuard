@@ -32,14 +32,14 @@ const STAGE_COL: Record<string, number> = {
   report: 3,
 };
 
-function statusStyle(status: string): { border: string; bg: string; text: string } {
+function statusStyle(status: string): { border: string; bg: string; accent: string } {
   if (status === "verified") {
-    return { border: "#22c55e", bg: "rgba(34,197,94,0.14)", text: "#bbf7d0" };
+    return { border: "#78977B", bg: "#1C1E1F", accent: "#78977B" };
   }
   if (status === "rejected") {
-    return { border: "#ef4444", bg: "rgba(239,68,68,0.18)", text: "#fecaca" };
+    return { border: "#A65F60", bg: "#1C1E1F", accent: "#A65F60" };
   }
-  return { border: "#f97316", bg: "rgba(249,115,22,0.16)", text: "#fed7aa" };
+  return { border: "#C6A05C", bg: "#1C1E1F", accent: "#C6A05C" };
 }
 
 interface ProvenanceDagPageProps {
@@ -131,6 +131,7 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
       const row = colOffsets[col] ?? 0;
       colOffsets[col] = row + 1;
       const palette = statusStyle(node.verification_status);
+      const isSelected = selectedNodeId === node.id;
       return {
         id: node.id,
         position: { x: col * 290, y: row * 145 },
@@ -138,15 +139,19 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           label: `${node.origin_agent.toUpperCase()} · ${node.verification_status}\n${node.statement.slice(0, 72)}${node.statement.length > 72 ? "…" : ""}`,
         },
         style: {
-          width: 245,
-          borderRadius: 12,
-          border: `2px solid ${selectedNodeId === node.id ? "#38bdf8" : palette.border}`,
-          background: palette.bg,
-          color: palette.text,
-          padding: 10,
+          width: 248,
+          borderRadius: 10,
+          border: `1.5px solid ${isSelected ? "#C6A76A" : palette.border}`,
+          background: isSelected ? "#222526" : palette.bg,
+          color: "#F5F1E8",
+          padding: "11px 12px",
           fontSize: 11,
+          fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
           whiteSpace: "pre-wrap",
-          lineHeight: 1.35,
+          lineHeight: 1.45,
+          boxShadow: isSelected
+            ? "0 0 0 1px rgba(198,167,106,0.35), 0 12px 28px -14px rgba(0,0,0,0.85)"
+            : "0 8px 20px -14px rgba(0,0,0,0.8)",
         },
       };
     });
@@ -154,13 +159,28 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
 
   const flowEdges: Edge[] = useMemo(() => {
     if (!dag) return [];
-    return dag.edges.map((edge) => ({
-      id: edge.id,
-      source: edge.source,
-      target: edge.target,
-      animated: edge.dependency_type === "evidence_lineage",
-      style: { stroke: "#38bdf8", strokeWidth: 1.6 },
-    }));
+    const nodeStatusById = new Map<string, string>();
+    for (const node of dag.nodes) {
+      nodeStatusById.set(node.id, node.verification_status);
+    }
+    return dag.edges.map((edge) => {
+      const targetStatus = nodeStatusById.get(edge.target);
+      const stroke =
+        edge.dependency_type === "evidence_lineage"
+          ? "#C6A76A"
+          : targetStatus === "verified"
+            ? "#78977B"
+            : targetStatus === "rejected"
+              ? "#A65F60"
+              : "#4A4844";
+      return {
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        animated: edge.dependency_type === "evidence_lineage",
+        style: { stroke, strokeWidth: edge.dependency_type === "evidence_lineage" ? 1.8 : 1.4 },
+      };
+    });
   }, [dag]);
 
   const selectedNode: DagNodeResponse | null =
@@ -180,7 +200,7 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
 
   if (!auth.accessToken) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-5">
         <EmptyState
           title="Sign in required"
           description="Provenance DAGs are tenant-isolated per organization."
@@ -189,7 +209,7 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           <button
             type="button"
             onClick={onOpenAuth}
-            className="rounded-lg bg-teal-accent px-5 py-2.5 text-sm font-semibold text-navy-950 hover:bg-teal-400"
+            className="ag-btn-primary rounded-lg px-5 py-2.5 text-sm"
           >
             Sign In / Sign Up
           </button>
@@ -200,13 +220,13 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-navy-900 p-4">
+      <div className="ag-glass flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
         <div className="flex flex-wrap items-center gap-3">
           <select
             aria-label="Select execution"
             value={execId}
             onChange={(e) => setExecId(e.target.value)}
-            className="w-full max-w-full rounded-lg border border-border-subtle bg-navy-950 px-3 py-2 text-xs text-white focus:border-teal-accent focus:outline-none sm:w-auto"
+            className="ag-input w-full max-w-full rounded-lg px-3 py-2 text-xs sm:w-auto"
           >
             {executions.length === 0 ? <option value="">No executions yet</option> : null}
             {executions.map((ex) => (
@@ -220,10 +240,10 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
               type="button"
               disabled={!execId || analyzing}
               onClick={() => void handleAnalyze()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-teal-accent px-3.5 py-2 text-xs font-semibold text-navy-950 hover:bg-teal-400 disabled:opacity-60"
+              className="ag-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs disabled:opacity-60"
             >
               <ScanSearch className="h-4 w-4" aria-hidden="true" />
-              {analyzing ? "Extracting & Verifying..." : "Build DAG & Run Tier 1"}
+              {analyzing ? "Extracting & Verifying…" : "Build DAG & Run Tier 1"}
             </button>
           ) : null}
         </div>
@@ -231,19 +251,21 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           type="button"
           disabled={!execId || loading}
           onClick={() => void loadDag(execId)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-navy-850 px-3 py-2 text-xs text-slate-200 hover:bg-navy-800 disabled:opacity-50"
+          className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs disabled:opacity-50"
         >
-          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <RefreshCw className="h-3.5 w-3.5 text-text-secondary" aria-hidden="true" />
           Reload
         </button>
       </div>
 
       {notice ? (
-        <div className="rounded-xl border border-teal-accent/40 bg-teal-accent/10 p-3 text-xs text-teal-200">
+        <div className="rounded-lg border border-border-strong bg-surface-primary p-3 text-xs text-gold-soft">
           {notice}
         </div>
       ) : null}
-      {error ? <ErrorState title="DAG load failed" message={error} onRetry={() => void loadDag(execId)} /> : null}
+      {error ? (
+        <ErrorState title="DAG load failed" message={error} onRetry={() => void loadDag(execId)} />
+      ) : null}
 
       {loading ? (
         <LoadingState label="Loading persisted NetworkX provenance graph..." />
@@ -259,35 +281,35 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
                 type="button"
                 disabled={analyzing}
                 onClick={() => void handleAnalyze()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-accent px-5 py-2.5 text-xs font-semibold text-navy-950 hover:bg-teal-400 disabled:opacity-60"
+                className="ag-btn-primary inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs disabled:opacity-60"
               >
                 <ScanSearch className="h-4 w-4" aria-hidden="true" />
-                {analyzing ? "Extracting & Verifying..." : "Build DAG & Run Tier 1"}
+                {analyzing ? "Extracting & Verifying…" : "Build DAG & Run Tier 1"}
               </button>
             </div>
           ) : null}
         </div>
       ) : (
         <div className="grid gap-5 xl:grid-cols-12">
-          <div className="h-[520px] overflow-hidden rounded-2xl border border-border-subtle bg-navy-950 xl:col-span-8">
+          <div className="h-[540px] overflow-hidden rounded-xl border border-border-subtle bg-obsidian xl:col-span-8">
             <ReactFlow
               nodes={flowNodes}
               edges={flowEdges}
               fitView
               onNodeClick={(_evt, node) => setSelectedNodeId(node.id)}
             >
-              <Background color="#1e2f4f" gap={20} />
+              <Background color="#2B2D2F" gap={22} />
               <Controls />
-              <MiniMap nodeColor="#38bdf8" maskColor="rgba(7,12,23,0.75)" />
+              <MiniMap nodeColor="#C6A76A" maskColor="rgba(16,17,18,0.82)" />
             </ReactFlow>
           </div>
 
-          <aside className="space-y-4 rounded-2xl border border-border-subtle bg-navy-900 p-5 xl:col-span-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Node Inspector</h3>
+          <aside className="ag-glass space-y-4 rounded-xl p-5 xl:col-span-4">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <h3 className="font-heading text-sm font-semibold text-ivory">Node Inspector</h3>
               <span
                 className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                  dag.cycle_free ? "text-emerald-300" : "text-red-300"
+                  dag.cycle_free ? "text-success" : "text-error"
                 }`}
               >
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -296,10 +318,10 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
             </div>
 
             {selectedNode ? (
-              <div className="space-y-3 text-xs">
+              <div className="space-y-3.5 text-xs">
                 <div>
-                  <div className="text-slate-400">Origin Agent</div>
-                  <div className="font-mono font-semibold text-blue-accent">
+                  <div className="ag-metric-label">Origin Agent</div>
+                  <div className="mt-1 font-mono font-semibold text-gold-soft">
                     {selectedNode.origin_agent} (trust:{" "}
                     {selectedNode.node_trust_score !== null
                       ? selectedNode.node_trust_score.toFixed(2)
@@ -308,30 +330,33 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-400">Claim Statement</div>
-                  <p className="mt-1 rounded-lg bg-navy-950 p-2.5 text-slate-200">
+                  <div className="ag-metric-label">Claim Statement</div>
+                  <p className="mt-1.5 rounded-lg border border-border-subtle bg-obsidian p-3 leading-relaxed text-ivory">
                     {selectedNode.statement}
                   </p>
                 </div>
                 <div>
-                  <div className="text-slate-400">Status</div>
-                  <div className="font-mono font-semibold uppercase text-white">
+                  <div className="ag-metric-label">Status</div>
+                  <div className="mt-1 font-mono font-semibold uppercase text-ivory">
                     {selectedNode.verification_status}
                   </div>
                 </div>
                 <div>
-                  <div className="text-slate-400">
+                  <div className="ag-metric-label">
                     Evidence Pointers ({selectedNode.evidence_ids.length})
                   </div>
                   {selectedNode.evidence_ids.length === 0 ? (
-                    <div className="text-orange-300">None attached</div>
+                    <div className="mt-1 text-warning">None attached</div>
                   ) : (
-                    <ul className="mt-1 space-y-1.5">
+                    <ul className="mt-1.5 space-y-1.5">
                       {selectedNode.evidence_ids.map((eid) => (
-                        <li key={eid} className="rounded bg-navy-950 p-2">
-                          <div className="font-mono text-[11px] text-teal-300">{eid}</div>
+                        <li
+                          key={eid}
+                          className="rounded-lg border border-border-subtle bg-obsidian p-2.5"
+                        >
+                          <div className="font-mono text-[11px] text-gold-soft">{eid}</div>
                           {selectedNode.evidence_snippets[eid] ? (
-                            <div className="mt-0.5 text-[11px] text-slate-400">
+                            <div className="mt-1 text-[11px] leading-relaxed text-text-secondary">
                               {selectedNode.evidence_snippets[eid]}
                             </div>
                           ) : null}
@@ -341,16 +366,16 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
                   )}
                 </div>
                 <div>
-                  <div className="text-slate-400">
+                  <div className="ag-metric-label">
                     Downstream Dependents ({selectedNode.downstream_claim_ids.length})
                   </div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-300">
+                  <div className="mt-1 font-mono text-[11px] text-text-secondary">
                     Affected steps: {selectedNode.affected_agents.join(" → ") || "none"}
                   </div>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-slate-400">Click any node in the graph to inspect.</p>
+              <p className="text-xs text-text-muted">Click any node in the graph to inspect.</p>
             )}
           </aside>
         </div>
