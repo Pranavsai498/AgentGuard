@@ -251,10 +251,18 @@ def run_analysis_agent(
             if entity_key == "vertex_grid"
             else "Longer European enterprise procurement cycles and infra cost inflation."
         )
+        q4_low = float(rec["q4_guidance_low_usd_m"])
+        q4_high = float(rec["q4_guidance_high_usd_m"])
         output = AnalysisOutput(
             key_findings=[
-                f"Operating margin reached {op_margin_pct}% (${op_inc}M on ${rev}M revenue).",
-                f"Q4 2026 revenue guidance midpoint is ${q4_mid}M.",
+                (
+                    f"Operating margin reached {op_margin_pct}% "
+                    f"(${op_inc}M / ${rev}M * 100 = {op_margin_pct}%)."
+                ),
+                (
+                    f"Q4 2026 revenue guidance midpoint is ${q4_mid}M "
+                    f"((${q4_low}M + ${q4_high}M) / 2 = ${q4_mid}M)."
+                ),
                 f"Net retention stands at {rec['net_retention_pct']}%.",
             ],
             computed_metrics={
@@ -266,7 +274,7 @@ def run_analysis_agent(
                 ClaimDraft(
                     statement=(
                         f"{rec['company']} achieved a {op_margin_pct}% operating margin in "
-                        f"{rec['period']}."
+                        f"{rec['period']} (${op_inc}M / ${rev}M * 100 = {op_margin_pct}%)."
                     ),
                     claim_type=ClaimType.NUMERIC,
                     numeric_values=[op_margin_pct],
@@ -276,14 +284,14 @@ def run_analysis_agent(
                 ClaimDraft(
                     statement=(
                         f"Q4 2026 guidance midpoint is ${q4_mid}M "
-                        f"(range ${rec['q4_guidance_low_usd_m']}M-"
-                        f"${rec['q4_guidance_high_usd_m']}M)."
+                        f"((${q4_low}M + ${q4_high}M) / 2 = ${q4_mid}M, "
+                        f"range ${q4_low}M-${q4_high}M)."
                     ),
                     claim_type=ClaimType.NUMERIC,
                     numeric_values=[
                         q4_mid,
-                        float(rec["q4_guidance_low_usd_m"]),
-                        float(rec["q4_guidance_high_usd_m"]),
+                        q4_low,
+                        q4_high,
                     ],
                     entities=[str(rec["company"])],
                     evidence_ids=[fin_ev, doc_ev],

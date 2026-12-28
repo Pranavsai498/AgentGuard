@@ -143,28 +143,8 @@ def _approx_equal(a: float, b: float) -> bool:
     return math.isclose(a, b, abs_tol=tol)
 
 
-def _matches_direct_or_derived(num: float, evidence_nums: list[float]) -> bool:
-    if any(_approx_equal(num, e) for e in evidence_nums):
-        return True
-    # Deduplicate before bounded pairwise checks (midpoints, ratios, % margins, YoY % change).
-    unique_nums: list[float] = []
-    for val in evidence_nums:
-        if not any(_approx_equal(val, seen) for seen in unique_nums):
-            unique_nums.append(val)
-        if len(unique_nums) >= 16:
-            break
-    for i, a in enumerate(unique_nums):
-        for j, b in enumerate(unique_nums):
-            if i == j:
-                continue
-            if _approx_equal(num, (a + b) / 2.0):
-                return True
-            if abs(b) > 1e-6:
-                if _approx_equal(num, (a / b) * 100.0):
-                    return True
-                if _approx_equal(num, ((a - b) / b) * 100.0):
-                    return True
-    return False
+def _matches_direct_only(num: float, evidence_nums: list[float]) -> bool:
+    return any(_approx_equal(num, e) for e in evidence_nums)
 
 
 def check_numeric_and_polarity(
@@ -173,7 +153,9 @@ def check_numeric_and_polarity(
     claim_numbers: list[float],
     evidence_text: str,
 ) -> tuple[bool, list[str]]:
-    """Rule-based numeric, unit/value, and symmetric direction-polarity consistency check."""
+    """Strict rule-based numeric, unit, metric, period, date, entity, and polarity check."""
+    from app.services.structured_fact_check import check_structured_claim
+
     reasons: list[str] = []
     lowered_claim = claim_text.lower()
 
@@ -190,14 +172,21 @@ def check_numeric_and_polarity(
     ):
         reasons.append("polarity_contradiction")
 
-    nums_to_check = claim_numbers if claim_numbers else extract_numbers(claim_text)
-    if nums_to_check:
+    structured = check_structured_claim(claim_text=claim_text, source_text=evidence_text)
+    if not structured.passed:
+        reasons.extend(structured.reason_codes)
+    elif claim_numbers and not structured.reason_codes:
+        # Backward compatibility when callers pass explicit numeric_values without inline text.
         ev_nums = extract_numbers(evidence_text) + evaluate_inline_expressions(evidence_text)
-        mismatched = [n for n in nums_to_check if not _matches_direct_or_derived(n, ev_nums)]
-        if mismatched:
-            reasons.append("numeric_mismatch")
+        from app.services.structured_fact_check import extract_quantities
 
-    return (len(reasons) == 0), reasons
+        if not extract_quantities(claim_text):
+            mismatched = [n for n in claim_numbers if not _matches_direct_only(n, ev_nums)]
+            if mismatched:
+                reasons.append("numeric_mismatch")
+
+    dedup = list(dict.fromkeys(reasons))
+    return (len(dedup) == 0), dedup
 
 
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
@@ -420,13 +409,33 @@ class Tier1Verifier:
             ):
                 outcome = VerificationOutcome.REJECTED
                 rationale = (
-                    "Rejected by Tier 1 rule check: contradiction or Byzantine marker detected."
+                    "This claim contradicts your report (direction or contradiction detected)."
                 )
+            elif "date_mismatch" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = "This date does not match your report."
+            elif "currency_mismatch" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = "This currency does not match your report."
+            elif "unit_mismatch" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = (
+                    "This unit/scale (e.g. B vs M, lakh vs crore) does not match your report."
+                )
+            elif "metric_mismatch" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = "This figure belongs to a different metric in your report."
+            elif "period_mismatch" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = "This figure is from a different period in your report."
+            elif "unsupported_entity" in num_reasons:
+                outcome = VerificationOutcome.REJECTED
+                rationale = "No source sentence mentions this named person or product."
             else:
                 outcome = VerificationOutcome.REJECTED
                 rationale = (
-                    "Rejected by Tier 1 numeric checker: claim value does not match anchored "
-                    "raw evidence (NLI alone can miss numeric drift)."
+                    "This number does not match your report (implicit derived values require "
+                    "an explicit formula and grounded inputs)."
                 )
         elif ml_sig.nli_label == NliLabel.CONTRADICTION and (ml_sig.nli_score or 0.0) >= 0.65:
             reasons.append("nli_contradiction")

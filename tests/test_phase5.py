@@ -180,11 +180,24 @@ def test_tier1_catches_numeric_drift_and_allows_derived_margin() -> None:
     assert clean_res.tokens_used == 0
     assert clean_res.verifier_model is None
 
-    # Derived operating margin 18 / 120 * 100 = 15.0% -> allowed without false positive.
+    # Implicit unshown operating margin is REJECTED under strict explicit-formula rules.
+    implicit_res, _ = verifier.verify_claim(
+        run_id="r1",
+        claim_id="c2a",
+        statement="Acme Cloud achieved a 15.0% operating margin.",
+        numeric_values=[15.0],
+        evidence_ids=["ev-fin"],
+        evidence_map=ev_map,
+    )
+    assert implicit_res.status == VerificationOutcome.REJECTED
+
+    # Explicit derived operating margin $18.0M / $120.0M * 100 = 15.0% -> verified cleanly.
     derived_res, _ = verifier.verify_claim(
         run_id="r1",
         claim_id="c2",
-        statement="Acme Cloud achieved a 15.0% operating margin.",
+        statement=(
+            "Acme Cloud achieved a 15.0% operating margin ($18.0M / $120.0M * 100 = 15.0%)."
+        ),
         numeric_values=[15.0],
         evidence_ids=["ev-fin"],
         evidence_map=ev_map,
