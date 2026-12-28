@@ -145,7 +145,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!supabase) {
       throw new Error("Supabase Auth is not configured in frontend/.env.");
     }
-    const { data, error } = await supabase.auth.signUp({ email, password });
+    const configuredSiteUrl = (import.meta.env.VITE_SITE_URL as string | undefined)?.trim();
+    const emailRedirectTo = configuredSiteUrl || window.location.origin;
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo },
+    });
     if (error) throw new Error(error.message);
     return { needsEmailConfirm: data.session === null };
   }, []);
