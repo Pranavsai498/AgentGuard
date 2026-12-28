@@ -46,6 +46,6 @@ tmp/
 Thumbs.db
 Desktop.ini
 
-scripts
-tests
+scripts/
+tests/
 
