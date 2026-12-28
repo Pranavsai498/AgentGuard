@@ -2,7 +2,7 @@ import { Pause, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ApiClientError, runSplitScreenDemo } from "../api/client";
 import { useAuth } from "../contexts/AuthContext";
-import type { RuntimeMode, SplitScreenDemoResponse } from "../types/api";
+import type { LabFaultKind, RuntimeMode, SplitScreenDemoResponse } from "../types/api";
 import { AgentRingLiveView } from "./agentRing/AgentRingLiveView";
 import { buildEventsFromLabDemo } from "./agentRing/ringReducer";
 import { ModeBadge } from "./ModeBadge";
@@ -32,6 +32,10 @@ export function SplitScreenDemo({
   const [topology, setTopology] = useState<"linear" | "star" | "mesh">("linear");
   const [sourceText, setSourceText] = useState(DEFAULT_SOURCE);
   const [agentDraft, setAgentDraft] = useState(DEFAULT_DRAFT);
+  const [faultKind, setFaultKind] = useState<LabFaultKind>("none");
+  const [targetAgent, setTargetAgent] = useState<
+    "research" | "analysis" | "verification" | "report"
+  >("analysis");
   const [result, setResult] = useState<SplitScreenDemoResponse | null>(null);
   const [frameIdx, setFrameIdx] = useState(0);
   const [runCounter, setRunCounter] = useState(0);
@@ -54,6 +58,10 @@ export function SplitScreenDemo({
     return () => window.clearInterval(timer);
   }, [playing, result]);
 
+  const isLabOperator =
+    Boolean(auth.accessToken && auth.selectedOrg) &&
+    (auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst");
+
   const handleRunDemo = async () => {
     setRunning(true);
     setError(null);
@@ -64,6 +72,8 @@ export function SplitScreenDemo({
           topology,
           source_text: sourceText.trim(),
           agent_draft: agentDraft.trim(),
+          fault_kind: isLabOperator ? faultKind : "none",
+          target_agent: targetAgent,
           seed: 42,
           mode: activeMode,
         },
@@ -109,11 +119,18 @@ export function SplitScreenDemo({
             Unchecked Draft vs AgentGuard Verification
           </h3>
           <p className="text-xs text-text-secondary">
-            No faults are injected. AgentGuard checks the agent draft against your real source text
-            and heals only real mistakes.
+            Runs the real 4-agent pipeline twice — unprotected vs AgentGuard — on identical inputs.
+            Seeded mistakes are available to Admin/Analyst Lab operators only.
           </p>
         </div>
-        <ModeBadge mode={result ? (result.mode === "LIVE" ? "LIVE" : "MOCK") : activeMode} />
+        <div className="flex flex-wrap items-center gap-2">
+          {result?.simulated_fault_label ? (
+            <span className="rounded-full border border-warning/60 bg-warning/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-warning uppercase">
+              {result.simulated_fault_label}
+            </span>
+          ) : null}
+          <ModeBadge mode={result ? (result.mode === "LIVE" ? "LIVE" : "MOCK") : activeMode} />
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -161,13 +178,63 @@ export function SplitScreenDemo({
             id="ss-topo"
             value={topology}
             onChange={(e) => setTopology(e.target.value as "linear" | "star" | "mesh")}
-            className="ag-input mt-1 rounded-lg px-3 py-2 text-xs"
+            className="ag-input mt-1 rounded-lg px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
           >
             <option value="linear">Linear</option>
             <option value="star">Star</option>
             <option value="mesh">Mesh</option>
           </select>
         </div>
+        {isLabOperator ? (
+          <>
+            <div>
+              <label
+                htmlFor="ss-fault"
+                className="block font-heading text-[10px] font-semibold tracking-[0.1em] text-text-muted uppercase"
+              >
+                Lab Simulated Mistake
+              </label>
+              <select
+                id="ss-fault"
+                value={faultKind}
+                onChange={(e) => setFaultKind(e.target.value as LabFaultKind)}
+                className="ag-input mt-1 rounded-lg px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
+              >
+                <option value="none">None (use draft text)</option>
+                <option value="wrong_number">Wrong number</option>
+                <option value="wrong_date">Wrong date</option>
+                <option value="unsupported_claim">Unsupported claim</option>
+                <option value="contradiction">Contradiction</option>
+                <option value="hidden_instruction">Hidden instruction in source</option>
+              </select>
+            </div>
+            {faultKind !== "none" && faultKind !== "hidden_instruction" ? (
+              <div>
+                <label
+                  htmlFor="ss-target"
+                  className="block font-heading text-[10px] font-semibold tracking-[0.1em] text-text-muted uppercase"
+                >
+                  Target Agent
+                </label>
+                <select
+                  id="ss-target"
+                  value={targetAgent}
+                  onChange={(e) =>
+                    setTargetAgent(
+                      e.target.value as "research" | "analysis" | "verification" | "report",
+                    )
+                  }
+                  className="ag-input mt-1 rounded-lg px-3 py-2 text-xs focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
+                >
+                  <option value="research">Research</option>
+                  <option value="analysis">Analysis</option>
+                  <option value="verification">Verification</option>
+                  <option value="report">Report</option>
+                </select>
+              </div>
+            ) : null}
+          </>
+        ) : null}
         <button
           type="button"
           onClick={() => void handleRunDemo()}
@@ -240,7 +307,16 @@ export function SplitScreenDemo({
                 ))}
               </div>
               <div className="rounded-lg border border-border-subtle bg-obsidian-secondary p-3 text-xs text-text-secondary">
-                <strong className="text-error">Delivered:</strong> {result.agent_draft}
+                <strong className="text-error">Delivered:</strong>{" "}
+                {result.left_output || result.agent_draft}
+                {typeof result.left_tokens_used === "number" ? (
+                  <div className="mt-1 font-mono text-[10px] text-text-muted">
+                    Tokens: {result.left_tokens_used} · Affected:{" "}
+                    {result.left_affected_agents.length > 0
+                      ? result.left_affected_agents.join(" → ")
+                      : "none"}
+                  </div>
+                ) : null}
               </div>
             </div>
 
@@ -281,6 +357,16 @@ export function SplitScreenDemo({
                     : "Verified Output:"}
                 </strong>{" "}
                 {result.healed_output}
+                <div className="mt-1 font-mono text-[10px] text-text-muted">
+                  Tokens: {result.right_tokens_used ?? 0} · Preserved:{" "}
+                  {result.right_preserved_agents.length > 0
+                    ? result.right_preserved_agents.join(", ")
+                    : "none"}{" "}
+                  · Re-run:{" "}
+                  {result.right_rerun_agents.length > 0
+                    ? result.right_rerun_agents.join(" → ")
+                    : "none"}
+                </div>
               </div>
             </div>
           </div>

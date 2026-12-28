@@ -184,6 +184,8 @@ class CustomerClaimReviewResponse(BaseModel):
     claims_flagged: int
     protection_status: str
     calm_message: str | None
+    restored_original: bool = False
+    restored_statement: str | None = None
 
 
 class CustomerRunDetailResponse(BaseModel):
@@ -769,6 +771,20 @@ def _build_run_detail(db: Session, org_id: str, execution_id: str) -> CustomerRu
             IncidentReport.workflow_execution_id == execution_id,
         )
     ).scalar_one_or_none()
+    original_claims_map: dict[str, Any] = dict(meta.get("original_claims") or {})
+    source_pairs = [(ev.source_id, ev.snippet) for ev in evidences]
+    from app.services.mistake_detector import find_best_grounding_snippet
+
+    def _matched_sentence_for_claim(stmt: str, ev_ids: list[str]) -> str | None:
+        if not source_pairs:
+            return None
+        ev_id_set = set(ev_ids)
+        linked = [(ev.source_id, ev.snippet) for ev in evidences if ev.id in ev_id_set]
+        pool = linked or source_pairs
+        hit = find_best_grounding_snippet(claim_text=stmt, sources=pool)
+        if hit is not None:
+            return hit[1][:400]
+        return pool[0][1][:400] if pool else None
 
     return CustomerRunDetailResponse(
         execution_id=ex.id,
@@ -834,6 +850,12 @@ def _build_run_detail(db: Session, org_id: str, execution_id: str) -> CustomerRu
                 "id": cl.id,
                 "origin_agent": cl.origin_agent,
                 "statement": cl.statement,
+                "original_statement": (
+                    str(original_claims_map[cl.id]) if cl.id in original_claims_map else None
+                ),
+                "matched_source_sentence": _matched_sentence_for_claim(
+                    cl.statement, list(cl.evidence_ids)
+                ),
                 "numeric_values": list(cl.numeric_values),
                 "evidence_ids": list(cl.evidence_ids),
                 "verification_status": cl.verification_status,
@@ -935,11 +957,29 @@ def review_customer_claim(
     }
     evidence_is_anchored = any(str(eid) in valid_ev_ids for eid in (claim.evidence_ids or []))
 
+    meta = dict(execution.run_metadata)
+    orig_claims_map: dict[str, Any] = dict(meta.get("original_claims") or {})
+    restored_original = False
+    restored_statement: str | None = None
+    if body.decision == "rejected" and claim.id in orig_claims_map:
+        from app.security.claim_extractor import extract_numbers
+
+        restored_statement = str(orig_claims_map[claim.id])
+        claim.statement = restored_statement
+        claim.numeric_values = extract_numbers(restored_statement)[:32]
+        if meta.get("original_answer"):
+            meta["final_answer"] = str(meta["original_answer"])[:6000]
+        restored_original = True
+
     claim.verification_status = body.decision
     rationale = body.rationale or (
         "Approved by user directly on the run output page."
         if body.decision == "verified"
-        else "Rejected by user directly on the run output page."
+        else (
+            "Rejected by user; original pre-repair text restored and marked unverified."
+            if restored_original
+            else "Rejected by user directly on the run output page."
+        )
     )
     review_row = VerificationResultRecord(
         org_id=principal.org_id,
@@ -973,7 +1013,6 @@ def review_customer_claim(
     claims_total = len(all_claims)
     claims_verified = sum(1 for c in all_claims if c.verification_status == "verified")
     claims_flagged = claims_total - claims_verified
-    meta = dict(execution.run_metadata)
     if claims_flagged == 0 and claims_total > 0:
         protection_status = "verified"
         calm_message: str | None = f"All {claims_total} claims reviewed and verified."
@@ -1003,6 +1042,7 @@ def review_customer_claim(
             "decision": body.decision,
             "execution_id": execution_id,
             "source": "customer_run_output",
+            "restored_original": restored_original,
         },
         commit=True,
     )
@@ -1017,6 +1057,8 @@ def review_customer_claim(
         claims_flagged=claims_flagged,
         protection_status=protection_status,
         calm_message=calm_message,
+        restored_original=restored_original,
+        restored_statement=restored_statement,
     )
 
 

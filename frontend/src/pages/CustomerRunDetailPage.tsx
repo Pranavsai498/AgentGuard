@@ -15,6 +15,7 @@ import {
   TriangleAlert,
   UserCheck,
   X,
+  XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -75,19 +76,50 @@ function summarizePlainRationale(
 ): string {
   if (!verif) return "Pending verification.";
   if (verif.tier === "human_review") return verif.rationale;
+  const codes = verif.reason_codes || [];
+  if (codes.some((c) => c.startsWith("injection:"))) {
+    return "Hidden instructions were detected inside untrusted input and isolated as data.";
+  }
   if (verif.status === "verified") {
     if (verif.tier === "tier_1") {
-      return "Matched your attached source text — numbers, wording, and meaning align (checked locally with zero LLM calls).";
+      return "Matched your attached source sentence — checked locally with zero LLM calls.";
     }
-    return "Confirmed against your raw source evidence by the independent Tier 2 verifier.";
+    return "Confirmed against your raw source evidence by the Tier 2 verifier.";
   }
-  if (verif.status === "rejected") {
-    if (verif.numeric_check_passed === false) {
-      return "A number in this claim did not match the attached source evidence.";
-    }
-    return "This claim conflicted with your attached source evidence.";
+  if (codes.includes("date_mismatch")) return "This date does not match your report.";
+  if (codes.includes("currency_mismatch")) return "This currency does not match your report.";
+  if (codes.includes("unit_mismatch")) {
+    return "This unit or scale (e.g., B vs M, lakh vs crore) does not match your report.";
+  }
+  if (codes.includes("metric_mismatch")) {
+    return "This figure belongs to a different metric in your report.";
+  }
+  if (codes.includes("period_mismatch")) {
+    return "This figure is from a different period in your report.";
+  }
+  if (codes.includes("unsupported_entity")) {
+    return "No source sentence mentions this named person or product.";
+  }
+  if (codes.includes("polarity_contradiction") || codes.includes("nli_contradiction")) {
+    return "This claim contradicts your report.";
+  }
+  if (verif.status === "rejected" || verif.numeric_check_passed === false) {
+    return "This number does not match your report.";
+  }
+  if (verif.status === "insufficient_evidence" || codes.includes("missing_evidence_pointer")) {
+    return "No source sentence backs this claim.";
   }
   return verif.rationale;
+}
+
+function ClaimStatusIcon({ status }: { status: string }) {
+  if (status === "verified" || status === "clean" || status === "fixed_and_verified") {
+    return <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  if (status === "rejected") {
+    return <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />;
+  }
+  return <TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />;
 }
 
 interface CustomerRunDetailPageProps {
@@ -548,16 +580,101 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
       ) : null}
 
       {run.incident ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-success/40 bg-success/10 px-4 py-3 text-xs text-ivory">
-          <span>
-            Issue caught and recorded:{" "}
-            <strong>{run.incident.root_cause_kind.replaceAll("_", " ")}</strong> (
-            {humanProtectionTitle(run.incident.final_status)})
-          </span>
-          <Link to="/incidents" className="font-semibold text-gold-soft hover:underline">
-            View Issues &amp; Fixes →
-          </Link>
-        </div>
+        <section
+          aria-label="Repair Summary"
+          className={`rounded-xl border p-5 text-xs text-ivory ${
+            run.incident.final_status === "fixed_and_verified" && isAllVerified
+              ? "border-success/40 bg-success/10"
+              : "border-warning/45 bg-warning/10"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              {run.incident.final_status === "fixed_and_verified" && isAllVerified ? (
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden="true" />
+              ) : (
+                <TriangleAlert
+                  className="mt-0.5 h-5 w-5 shrink-0 text-warning"
+                  aria-hidden="true"
+                />
+              )}
+              <div className="space-y-1">
+                <h2 className="font-heading text-sm font-semibold text-ivory">
+                  Mistake found in {formatRoleLabel(run.incident.root_cause_agent)} ·{" "}
+                  {humanProtectionTitle(run.incident.final_status)}
+                </h2>
+                <p className="text-text-secondary">
+                  Cause:{" "}
+                  <strong className="text-ivory">
+                    {run.incident.root_cause_kind.replaceAll("_", " ")}
+                  </strong>{" "}
+                  · Affected:{" "}
+                  <strong className="text-ivory">
+                    {run.incident.rerun_steps.length > 0
+                      ? run.incident.rerun_steps.map(formatRoleLabel).join(" → ")
+                      : formatRoleLabel(run.incident.root_cause_agent)}
+                  </strong>{" "}
+                  · Preserved:{" "}
+                  <strong className="text-ivory">
+                    {run.incident.preserved_steps.length > 0
+                      ? run.incident.preserved_steps.map(formatRoleLabel).join(", ")
+                      : "none"}
+                  </strong>
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/incidents"
+              className="rounded-md font-semibold text-gold-soft hover:underline focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
+            >
+              View Issues &amp; Fixes →
+            </Link>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            <div className="rounded-lg border border-error/35 bg-obsidian p-3">
+              <div className="font-heading text-[10px] font-semibold tracking-[0.08em] text-error uppercase">
+                Before (Original Draft)
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-text-secondary line-through">
+                {run.incident.before_text}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border-strong bg-obsidian p-3">
+              <div
+                className={`font-heading text-[10px] font-semibold tracking-[0.08em] uppercase ${
+                  run.incident.final_status === "fixed_and_verified" && isAllVerified
+                    ? "text-success"
+                    : "text-warning"
+                }`}
+              >
+                After (AgentGuard Result)
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-ivory">{run.incident.after_text}</p>
+            </div>
+          </div>
+          {canReview && run.incident.root_cause_claim_id ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={reviewingClaimId !== null}
+                onClick={() => void handleReview(run.incident!.root_cause_claim_id!, "verified")}
+                className="inline-flex items-center gap-1 rounded-lg border border-success/50 bg-success/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-success/25 focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none disabled:opacity-60"
+              >
+                <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                Accept Repair
+              </button>
+              <button
+                type="button"
+                disabled={reviewingClaimId !== null}
+                onClick={() => void handleReview(run.incident!.root_cause_claim_id!, "rejected")}
+                className="inline-flex items-center gap-1 rounded-lg border border-error/50 bg-error/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-error/25 focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none disabled:opacity-60"
+              >
+                <X className="h-3.5 w-3.5 text-error" aria-hidden="true" />
+                Reject &amp; Restore Original
+              </button>
+            </div>
+          ) : null}
+        </section>
       ) : null}
 
       <section className="ag-glass rounded-xl p-5">
@@ -636,7 +753,11 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
       <section className="ag-glass rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-success" aria-hidden="true" />
+            {isAllVerified ? (
+              <ShieldCheck className="h-4 w-4 text-success" aria-hidden="true" />
+            ) : (
+              <TriangleAlert className="h-4 w-4 text-warning" aria-hidden="true" />
+            )}
             <h2 className="font-heading text-sm font-semibold text-ivory">
               Fact-by-Fact Verification ({run.claims.length})
             </h2>
@@ -662,8 +783,9 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
-                      className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${statusPillClasses(cl.verification_status)}`}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${statusPillClasses(cl.verification_status)}`}
                     >
+                      <ClaimStatusIcon status={cl.verification_status} />
                       {cl.verification_status.replaceAll("_", " ")}
                     </span>
                     <span className="text-[11px] text-text-muted">
@@ -696,10 +818,32 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                   </button>
                 </div>
 
-                <p className="mt-2.5 whitespace-pre-wrap text-sm font-medium text-ivory">
-                  {cl.statement}
+                <div className="mt-2.5 grid gap-3 md:grid-cols-2">
+                  <div className="rounded-lg border border-border-subtle bg-obsidian-secondary p-3">
+                    <div className="font-heading text-[10px] font-semibold tracking-[0.08em] text-text-muted uppercase">
+                      Claim ({formatRoleLabel(cl.origin_agent)})
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-sm font-medium text-ivory">
+                      {cl.statement}
+                    </p>
+                    {cl.original_statement && cl.original_statement !== cl.statement ? (
+                      <p className="mt-1.5 text-[11px] text-error line-through">
+                        Before: {cl.original_statement}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="rounded-lg border border-border-subtle bg-obsidian-secondary p-3">
+                    <div className="font-heading text-[10px] font-semibold tracking-[0.08em] text-gold-soft uppercase">
+                      Matched Source Sentence
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
+                      {cl.matched_source_sentence ?? "No matching source sentence found."}
+                    </p>
+                  </div>
+                </div>
+                <p className="mt-2 text-xs text-text-secondary">
+                  {summarizePlainRationale(latest)}
                 </p>
-                <p className="mt-1 text-xs text-text-secondary">{summarizePlainRationale(latest)}</p>
 
                 {latest ? (
                   <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[10px]">
@@ -747,26 +891,29 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                   </div>
                 ) : null}
 
-                {canReview && cl.verification_status !== "verified" ? (
-                  <div className="mt-3 flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleReview(cl.id, "verified")}
-                      className="inline-flex items-center gap-1 rounded-md border border-success/45 bg-success/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-success/20 disabled:opacity-60"
-                    >
-                      <Check className="h-3 w-3 text-success" aria-hidden="true" />
-                      Approve
-                    </button>
+                {canReview &&
+                (cl.verification_status !== "verified" || Boolean(cl.original_statement)) ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {cl.verification_status !== "verified" ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleReview(cl.id, "verified")}
+                        className="inline-flex items-center gap-1 rounded-md border border-success/45 bg-success/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-success/20 focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none disabled:opacity-60"
+                      >
+                        <Check className="h-3 w-3 text-success" aria-hidden="true" />
+                        Accept
+                      </button>
+                    ) : null}
                     {cl.verification_status !== "rejected" ? (
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleReview(cl.id, "rejected")}
-                        className="inline-flex items-center gap-1 rounded-md border border-error/45 bg-error/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-error/20 disabled:opacity-60"
+                        className="inline-flex items-center gap-1 rounded-md border border-error/45 bg-error/10 px-2.5 py-1 text-[11px] font-semibold text-ivory transition hover:bg-error/20 focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none disabled:opacity-60"
                       >
                         <X className="h-3 w-3 text-error" aria-hidden="true" />
-                        Reject
+                        {cl.original_statement ? "Reject & Restore" : "Reject"}
                       </button>
                     ) : null}
                   </div>

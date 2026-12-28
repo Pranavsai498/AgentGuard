@@ -177,20 +177,35 @@ export interface SplitScreenFrame {
   right_nodes: Record<string, string>;
 }
 
+export type LabFaultKind =
+  | "none"
+  | "wrong_number"
+  | "wrong_date"
+  | "unsupported_claim"
+  | "contradiction"
+  | "hidden_instruction";
+
 export interface SplitScreenDemoResponse {
   mode: string;
   topology: string;
   source_text: string;
   agent_draft: string;
   healed_output: string;
+  left_output?: string;
+  left_tokens_used?: number;
+  right_tokens_used?: number;
   left_broke: boolean;
   left_affected_agents: string[];
   left_latency_ms: number;
   right_detected: boolean;
   right_healed: boolean;
+  right_status?: string;
   right_preserved_agents: string[];
   right_rerun_agents: string[];
   right_latency_ms: number;
+  fault_kind?: LabFaultKind;
+  target_agent?: string;
+  simulated_fault_label?: string | null;
   frames: SplitScreenFrame[];
 }
 
@@ -349,6 +364,8 @@ export interface CustomerRunDetailResponse {
     id: string;
     origin_agent: string;
     statement: string;
+    original_statement?: string | null;
+    matched_source_sentence?: string | null;
     numeric_values: number[];
     evidence_ids: string[];
     verification_status: string;
@@ -381,6 +398,8 @@ export interface CustomerClaimReviewResponse {
   claims_flagged: number;
   protection_status: string;
   calm_message: string | null;
+  restored_original?: boolean;
+  restored_statement?: string | null;
 }
 
 export interface IncidentReportResponse {

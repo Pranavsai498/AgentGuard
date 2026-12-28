@@ -284,6 +284,14 @@ export async function runSplitScreenDemo(
     topology: "linear" | "star" | "mesh";
     source_text: string;
     agent_draft: string;
+    fault_kind?:
+      | "none"
+      | "wrong_number"
+      | "wrong_date"
+      | "unsupported_claim"
+      | "contradiction"
+      | "hidden_instruction";
+    target_agent?: "research" | "analysis" | "verification" | "report";
     seed: number;
     mode: RuntimeMode;
   },
