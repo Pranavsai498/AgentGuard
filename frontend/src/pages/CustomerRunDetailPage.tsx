@@ -19,7 +19,12 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ApiClientError, getCustomerRunDetail, reviewCustomerClaim } from "../api/client";
+import {
+  ApiClientError,
+  getCustomerRunDetail,
+  resumeCustomerRun,
+  reviewCustomerClaim,
+} from "../api/client";
 import { AgentRingLiveView } from "../components/agentRing/AgentRingLiveView";
 import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer";
 import type { RingTopology } from "../components/agentRing/ringTypes";
@@ -134,6 +139,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
   const [error, setError] = useState<string | null>(null);
   const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const [expandedClaims, setExpandedClaims] = useState<Record<string, boolean>>({});
@@ -194,6 +200,19 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
 
   const handleReview = (claimId: string, decision: "verified" | "rejected") =>
     handleReviewGroup([claimId], decision);
+
+  const handleResumeRun = async () => {
+    if (!auth.accessToken || !auth.selectedOrg || !executionId || resuming) return;
+    setResuming(true);
+    setReviewError(null);
+    try {
+      setRun(await resumeCustomerRun(auth.accessToken, auth.selectedOrg.org_id, executionId));
+    } catch (err: unknown) {
+      setReviewError(err instanceof ApiClientError ? err.message : "Could not resume run.");
+    } finally {
+      setResuming(false);
+    }
+  };
 
   const handleCopyAnswer = async () => {
     if (!run) return;
@@ -303,8 +322,45 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           <span className="rounded-full border border-border-strong bg-surface-primary px-2.5 py-0.5 font-mono font-semibold text-gold-soft">
             {run.mode}
           </span>
+          {run.models_used && run.models_used.length > 0 ? (
+            <span className="rounded-full border border-border-subtle bg-obsidian-secondary px-2.5 py-0.5 font-mono text-text-secondary">
+              Model: {run.models_used.join(", ")}
+              {run.fallback_used ? " (fallback used)" : ""}
+            </span>
+          ) : null}
         </div>
       </div>
+
+      {run.status === "failed" ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-error/50 bg-error/10 px-5 py-4"
+        >
+          <div className="flex items-start gap-3">
+            <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-error" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold text-ivory">
+                Run stopped at step{" "}
+                {typeof run.failed_at_step_order === "number" ? run.failed_at_step_order + 1 : "?"}{" "}
+                — not verified
+              </p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                {run.error_message ?? "Completed steps were saved safely. Resume when ready."}
+              </p>
+            </div>
+          </div>
+          {canReview ? (
+            <button
+              type="button"
+              disabled={resuming}
+              onClick={() => void handleResumeRun()}
+              className="ag-btn-primary rounded-lg px-4 py-2 text-xs disabled:opacity-60"
+            >
+              {resuming ? "Resuming…" : "Resume from failed step"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {isAllVerified ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/40 bg-success/10 px-5 py-4">

@@ -115,20 +115,21 @@ npm run build
 
 Run with **real** `sentence-transformers/all-MiniLM-L6-v2` + `cross-encoder/nli-deberta-v3-small` on CPU (fails loudly if models cannot load):
 
-- **MOCK mode (`hf_cpu_real`, `32/32` cases: `12` clean, `20` faulted):**
-  - Unprotected: `0.0%` catch (`0/20`), `0.0%` false alarm (`0/12`), `0.0%` repaired, avg `3.2` affected steps.
-  - 3x Majority Vote: `40.0%` catch (`8/20`), `0.0%` false alarm (`0/12`), `0.0%` repaired, avg `4.0` affected steps.
-  - AgentGuard: **`100.0%` catch (`20/20`)**, **`0.0%` false alarm (`0/12`)**, **`100.0%` repaired (`20/20`)**, avg **`1.8` affected steps**, `0` misses.
-  - Real Tier 1 CPU latency (`184` checks): median **`113.544 ms`**, mean **`118.619 ms`**, p95 **`158.806 ms`** (cold load `23.4 s`).
-- **LIVE mode — Gemini (`hf_cpu_real`, `32/32` attempted: `12` clean, `20` faulted, `--live-only-agentguard`):**
-  - Raw across all 32 attempts (incl. provider outages): `50.0%` catch/repair (`10/20`), `8.3%` false alarm (`1/12`, `clean-retention`), `11` Gemini `ServiceUnavailableError`/`APIConnectionError`/`90s` timeout errors.
-  - Completed without provider error (`21/32`: `11` clean, `10` faulted): **`10/10` caught & repaired (`0` missed faults)**, **`1/11` false alarm (`9.1%`)**.
-  - Real Tier 1 CPU latency (`106` checks): median **`236.184 ms`**, p95 **`296.178 ms`** (cold load `15.5 s`).
+- **LIVE mode — Gemini (`hf_cpu_real`, `32/32` completed: `12` clean, `20` faulted, `0` errored runs):**
+  - Fault catch rate: **`95.0%` (`19/20`)** *(up from `50.0%` / `11` errors before fallback/batching fixes)*
+  - Fault repair success: **`85.0%` (`17/20`)** · `hidden_instruction`: **`4/4` caught & repaired**
+  - Clean false alarm rate: `8.3%` (`1/12`, `clean-retention`)
+  - Avg full LIVE latency: **`25.6 s`** *(down from `95.2 s`)* · Total 32-case wall time: **`13m 56s`** *(down from `51m 10s`)*
+  - Real Tier 1 CPU latency (`154` checks): mean **`35.683 ms`**, p95 **`132.196 ms`** *(p95 above `50 ms`; `0.0 ms` on cache/rule-reject hits)*
+- **MOCK mode (`hf_cpu_real`, `32/32` completed: `12` clean, `20` faulted):**
+  - Unprotected: `0.0%` catch (`0/20`) · 3x Majority Vote: `40.0%` catch (`8/20`) · **AgentGuard: `100.0%` catch & repair (`20/20`), `0.0%` false alarm (`0/12`), avg `1.8` affected steps, avg run `357.73 ms`**.
+  - Real Tier 1 CPU latency (`184` checks): median **`75.74 ms`**, mean **`47.406 ms`**, p95 **`105.202 ms`**.
+- **External holdout support:** pass `--cases-file path/to/holdout_cases.json` to `scripts/run_benchmark.py` to evaluate unseen cases without touching code.
 
 ## Honest Limitations
 
 - **Same-provider single-key Tier 2:** when `ALLOW_SAME_PROVIDER_VERIFIER=true`, producer and verifier share the Gemini provider (disclosed on every Tier 2 check and on **Safety Limits**).
-- **Tier 1 ML availability & latency:** real CPU `all-MiniLM-L6-v2` + `nli-deberta-v3-small` measured median **`113.544 ms`** (MOCK, `184` checks) / **`236.184 ms`** (LIVE, `106` checks) — above `50 ms`, with ~`15–23 s` cold load. On lean Vercel builds (`ENABLE_TIER1_ML=false` / optional `[ml]` extra omitted), Tier 1 runs rules-only (`~0.5–1.0 ms`) and flags `ml_backend_unavailable` honestly.
+- **Tier 1 ML availability & latency:** real CPU `all-MiniLM-L6-v2` + `nli-deberta-v3-small` measured p95 **`105.2 ms`** (MOCK) / **`132.2 ms`** (LIVE) — **not under 50 ms p95**, with ~`12.7 s` cold load. On lean Vercel builds (`ENABLE_TIER1_ML=false` / optional `[ml]` extra omitted), `/health` reports `ml_loaded: false`, Tier 1 runs rules-only, and re-grounded fixes return `provisional` honestly.
 - **Topology execution distinction:** `orchestrator.py` uses `langgraph.graph.StateGraph` with `linear`/`star`/`mesh` edge metadata; `customer_runner.py` executes a direct sequential handoff loop with validated claim-map edges.
 - **Fix Ladder Step 5:** queues the alternate verifier model for Step 6 verification instead of making a duplicate LLM call in Step 5.
 - **Supabase WAN latency:** remote PostgreSQL round-trips add latency depending on region.

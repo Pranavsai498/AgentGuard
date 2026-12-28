@@ -343,43 +343,54 @@ def execute_customer_run(
     extra_evidence_hook: Any | None = None,
     plan_override: RunPlanSchema | None = None,
     force_reverification_fail: bool = False,
+    resume_execution: WorkflowExecution | None = None,
+    resume_from_step_order: int = 0,
 ) -> CustomerRunSummary:
-    """Execute a dynamic customer run with zero forced faults and full provenance persistence."""
+    """Execute (or resume) a dynamic customer run with zero forced faults."""
     started = time.perf_counter()
     now = datetime.now(UTC)
     if run_kind not in {"customer", "test"}:
         raise ValueError("run_kind for customer runner must be 'customer' or 'test'.")
 
-    wf = _ensure_customer_workflow(db, org_id, user_id)
-    execution_id = str(uuid4())
-    execution = WorkflowExecution(
-        id=execution_id,
-        org_id=org_id,
-        workflow_id=wf.id,
-        initiated_by=user_id,
-        status="running",
-        mode=mode.value,
-        defense_mode="agentguard",
-        topology="linear",
-        seed=seed,
-        local_only_mode=settings.local_only_mode,
-        max_hops=10,
-        max_retries=2,
-        token_budget=token_budget,
-        time_limit_seconds=time_limit_seconds,
-        tokens_used=0,
-        started_at=now,
-        run_metadata={
-            "run_kind": run_kind,
-            "customer_input_id": customer_input.id,
-            "protection_level": customer_input.protection_level,
-            "forced_faults": False,
-        },
-    )
-    db.add(execution)
-    # Flush workflow + execution together (1 round-trip) before UPDATE customer_inputs FK.
-    db.flush()
-    customer_input.workflow_execution_id = execution.id
+    if resume_execution is not None:
+        wf = db.get(Workflow, resume_execution.workflow_id) or _ensure_customer_workflow(
+            db, org_id, user_id
+        )
+        execution = resume_execution
+        execution.status = "running"
+        execution.completed_at = None
+        db.flush()
+    else:
+        wf = _ensure_customer_workflow(db, org_id, user_id)
+        execution_id = str(uuid4())
+        execution = WorkflowExecution(
+            id=execution_id,
+            org_id=org_id,
+            workflow_id=wf.id,
+            initiated_by=user_id,
+            status="running",
+            mode=mode.value,
+            defense_mode="agentguard",
+            topology="linear",
+            seed=seed,
+            local_only_mode=settings.local_only_mode,
+            max_hops=10,
+            max_retries=2,
+            token_budget=token_budget,
+            time_limit_seconds=time_limit_seconds,
+            tokens_used=0,
+            started_at=now,
+            run_metadata={
+                "run_kind": run_kind,
+                "customer_input_id": customer_input.id,
+                "protection_level": customer_input.protection_level,
+                "forced_faults": False,
+            },
+        )
+        db.add(execution)
+        # Flush workflow + execution together (1 round-trip) before UPDATE customer_inputs FK.
+        db.flush()
+        customer_input.workflow_execution_id = execution.id
 
     append_audit_log(
         db,
@@ -394,6 +405,7 @@ def execute_customer_run(
             "mode": mode.value,
             "protection_level": customer_input.protection_level,
             "forced_faults": False,
+            "resumed_from_step": resume_from_step_order if resume_execution is not None else None,
         },
         commit=False,
     )
@@ -430,21 +442,36 @@ def execute_customer_run(
             plan_override=plan_override,
             force_reverification_fail=force_reverification_fail,
             extra_evidence_hook=extra_evidence_hook,
+            is_resume=(resume_execution is not None),
+            resume_from_step_order=resume_from_step_order,
         )
     except Exception as exc:
-        db.rollback()
+        # Preserve every completed step, evidence record, and claim instead of rolling back!
         try:
-            err_exec = db.get(WorkflowExecution, execution.id)
-            if err_exec is not None and err_exec.status in {"pending", "running"}:
-                err_exec.status = "failed"
-                err_exec.run_metadata = {
-                    **dict(err_exec.run_metadata or {}),
-                    "error_message": str(exc)[:1000],
-                }
-                err_exec.completed_at = datetime.now(UTC)
-                db.commit()
+            execution.status = "failed"
+            cur_meta = dict(execution.run_metadata or {})
+            cur_meta["protection_status"] = "failed"
+            cur_meta["error_message"] = str(exc)[:1000]
+            cur_meta["error_type"] = type(exc).__name__
+            execution.run_metadata = cur_meta
+            execution.completed_at = datetime.now(UTC)
+            db.commit()
         except Exception:
             db.rollback()
+            try:
+                err_exec = db.get(WorkflowExecution, execution.id)
+                if err_exec is not None:
+                    err_exec.status = "failed"
+                    err_exec.run_metadata = {
+                        **dict(err_exec.run_metadata or {}),
+                        "protection_status": "failed",
+                        "error_message": str(exc)[:1000],
+                        "error_type": type(exc).__name__,
+                    }
+                    err_exec.completed_at = datetime.now(UTC)
+                    db.commit()
+            except Exception:
+                db.rollback()
         _safe_publish(
             broker,
             execution.id,
@@ -494,7 +521,18 @@ def _execute_customer_run_inner(
     plan_override: RunPlanSchema | None,
     force_reverification_fail: bool,
     extra_evidence_hook: Any,
+    is_resume: bool = False,
+    resume_from_step_order: int = 0,
 ) -> CustomerRunSummary:
+    t_stage_scan = time.perf_counter()
+    stage_timings_ms: dict[str, float] = {
+        "source_scan_ms": 0.0,
+        "plan_ms": 0.0,
+        "agents_ms": 0.0,
+        "tier1_ms": 0.0,
+        "tier2_ms": 0.0,
+        "fix_ladder_ms": 0.0,
+    }
 
     # Scan customer task for injection (untrusted data!)
     task_scan = scan_untrusted_text(customer_input.task_text)
@@ -613,21 +651,35 @@ def _execute_customer_run_inner(
 
     evidence_by_source_id: dict[str, EvidenceRecord] = {}
     evidence_text_map: dict[str, str] = {}
-    for src in sources:
-        ev = EvidenceRecord(
-            id=str(uuid4()),
-            org_id=org_id,
-            workflow_execution_id=execution.id,
-            source_type=src.source_type,
-            source_id=src.source_id,
-            uri=src.uri,
-            snippet=src.text[:8000],
-            raw_payload_sha256=src.raw_sha256,
-            meta={"label": src.label, "run_kind": run_kind},
+    if is_resume:
+        existing_evs = (
+            db.query(EvidenceRecord)
+            .filter(
+                EvidenceRecord.org_id == org_id,
+                EvidenceRecord.workflow_execution_id == execution.id,
+            )
+            .all()
         )
-        db.add(ev)
-        evidence_by_source_id[src.source_id] = ev
-        evidence_text_map[ev.id] = ev.snippet
+        for ev in existing_evs:
+            evidence_by_source_id[ev.source_id] = ev
+            evidence_text_map[ev.id] = ev.snippet
+    else:
+        for src in sources:
+            ev = EvidenceRecord(
+                id=str(uuid4()),
+                org_id=org_id,
+                workflow_execution_id=execution.id,
+                source_type=src.source_type,
+                source_id=src.source_id,
+                uri=src.uri,
+                snippet=src.text[:8000],
+                raw_payload_sha256=src.raw_sha256,
+                meta={"label": src.label, "run_kind": run_kind},
+            )
+            db.add(ev)
+            evidence_by_source_id[src.source_id] = ev
+            evidence_text_map[ev.id] = ev.snippet
+    stage_timings_ms["source_scan_ms"] = round((time.perf_counter() - t_stage_scan) * 1000.0, 2)
 
     budget = RunBudgetTracker(
         token_budget=token_budget,
@@ -636,66 +688,89 @@ def _execute_customer_run_inner(
     )
     budget.check_available(kill_switch_active=settings.global_kill_switch)
 
-    plan: RunPlanSchema = (
-        plan_override
-        if plan_override is not None
-        else (
-            RunPlanSchema(
-                complexity="simple",
-                topology=TopologyType.LINEAR,
-                restated_request=" ".join(customer_input.task_text.split())[:1800],
-                requested_output="summary",
-                max_hops=4,
-                agents=[
-                    PlannedAgentStep(
-                        agent_role="analysis",
-                        step_order=0,
-                        instruction="Evaluate arithmetic expression safely using AST.",
-                        uses_sources=True,
-                    ),
-                    PlannedAgentStep(
-                        agent_role="report",
-                        step_order=1,
-                        instruction="Return the exact verified numeric result concisely.",
-                        uses_sources=True,
-                    ),
-                ],
-                planner_model="safe-math-fastpath-v1",
-                tokens_used=0,
-            )
-            if math_hit is not None
-            else create_run_plan(
-                task_text=customer_input.task_text,
-                source_count=len(sources),
-                total_source_chars=sum(len(s.text) for s in sources),
-                protection_level=customer_input.protection_level,
-                mode=mode,
-                seed=seed,
-                model=settings.llm_default_model,
-                gateway=gateway,
-                budget=budget,
+    t_stage_plan = time.perf_counter()
+    existing_plan_row = (
+        db.query(RunPlan)
+        .filter(RunPlan.org_id == org_id, RunPlan.workflow_execution_id == execution.id)
+        .first()
+        if is_resume
+        else None
+    )
+    if existing_plan_row is not None:
+        plan = RunPlanSchema(
+            complexity=existing_plan_row.complexity,
+            topology=TopologyType(existing_plan_row.topology),
+            restated_request=existing_plan_row.restated_request,
+            requested_output=existing_plan_row.requested_output,
+            max_hops=execution.max_hops,
+            agents=[PlannedAgentStep.model_validate(a) for a in (existing_plan_row.agents or [])],
+            planner_model=existing_plan_row.planner_model,
+            tokens_used=0,
+        )
+        run_plan_row = existing_plan_row
+        alignment = check_plan_alignment(original_request=customer_input.task_text, plan=plan)
+    else:
+        plan = (
+            plan_override
+            if plan_override is not None
+            else (
+                RunPlanSchema(
+                    complexity="simple",
+                    topology=TopologyType.LINEAR,
+                    restated_request=" ".join(customer_input.task_text.split())[:1800],
+                    requested_output="summary",
+                    max_hops=4,
+                    agents=[
+                        PlannedAgentStep(
+                            agent_role="analysis",
+                            step_order=0,
+                            instruction="Evaluate arithmetic expression safely using AST.",
+                            uses_sources=True,
+                        ),
+                        PlannedAgentStep(
+                            agent_role="report",
+                            step_order=1,
+                            instruction="Return the exact verified numeric result concisely.",
+                            uses_sources=True,
+                        ),
+                    ],
+                    planner_model="safe-math-fastpath-v1",
+                    tokens_used=0,
+                )
+                if math_hit is not None
+                else create_run_plan(
+                    task_text=customer_input.task_text,
+                    source_count=len(sources),
+                    total_source_chars=sum(len(s.text) for s in sources),
+                    protection_level=customer_input.protection_level,
+                    mode=mode,
+                    seed=seed,
+                    model=settings.llm_default_model,
+                    gateway=gateway,
+                    budget=budget,
+                )
             )
         )
-    )
-    alignment = check_plan_alignment(
-        original_request=customer_input.task_text,
-        plan=plan,
-    )
-    execution.topology = plan.topology.value
-    execution.max_hops = plan.max_hops
-    run_plan_row = RunPlan(
-        id=str(uuid4()),
-        org_id=org_id,
-        workflow_execution_id=execution.id,
-        complexity=plan.complexity,
-        topology=plan.topology.value,
-        restated_request=plan.restated_request,
-        requested_output=plan.requested_output,
-        agents=[step.model_dump() for step in plan.agents],
-        alignment_check=alignment.to_dict(),
-        planner_model=plan.planner_model,
-    )
-    db.add(run_plan_row)
+        alignment = check_plan_alignment(
+            original_request=customer_input.task_text,
+            plan=plan,
+        )
+        execution.topology = plan.topology.value
+        execution.max_hops = plan.max_hops
+        run_plan_row = RunPlan(
+            id=str(uuid4()),
+            org_id=org_id,
+            workflow_execution_id=execution.id,
+            complexity=plan.complexity,
+            topology=plan.topology.value,
+            restated_request=plan.restated_request,
+            requested_output=plan.requested_output,
+            agents=[step.model_dump() for step in plan.agents],
+            alignment_check=alignment.to_dict(),
+            planner_model=plan.planner_model,
+        )
+        db.add(run_plan_row)
+    stage_timings_ms["plan_ms"] = round((time.perf_counter() - t_stage_plan) * 1000.0, 2)
 
     findings: list[MistakeFinding] = list(source_injection_findings)
     if not alignment.aligned:
@@ -732,13 +807,16 @@ def _execute_customer_run_inner(
         },
     )
 
-    total_tokens = plan.tokens_used
+    total_tokens = execution.tokens_used if is_resume else plan.tokens_used
     prior_text = ""
     prior_role = ""
     upstream_history: list[_UpstreamRecord] = []
     valid_claim_ids_in_run: set[str] = set()
     dag_edges_in_run: list[tuple[str, str]] = []
     all_claim_rows: list[ClaimRow] = []
+    models_used: list[str] = []
+    fallback_used = False
+    t1_ml_cache: dict[tuple[str, str], Any] = {}
     flagged_count = 0
     verified_count = 0
     final_answer = ""
@@ -757,7 +835,66 @@ def _execute_customer_run_inner(
         ]
     ] = []
 
+    fallback_models: tuple[str, ...] = (
+        (settings.llm_verifier_model,)
+        if settings.llm_verifier_model and settings.llm_verifier_model != settings.llm_default_model
+        else ()
+    )
+
+    if is_resume:
+        saved_steps = (
+            db.query(AgentExecution)
+            .filter(
+                AgentExecution.org_id == org_id,
+                AgentExecution.workflow_execution_id == execution.id,
+                AgentExecution.hop_index < resume_from_step_order,
+            )
+            .order_by(AgentExecution.hop_index.asc())
+            .all()
+        )
+        saved_claims = (
+            db.query(ClaimRow)
+            .filter(
+                ClaimRow.org_id == org_id,
+                ClaimRow.workflow_execution_id == execution.id,
+            )
+            .all()
+        )
+        all_claim_rows.extend(saved_claims)
+        valid_claim_ids_in_run.update(c.id for c in saved_claims)
+        verified_count = sum(1 for c in saved_claims if c.verification_status == "verified")
+        flagged_count = len(saved_claims) - verified_count
+        claims_by_step: dict[str, list[tuple[str, str]]] = {}
+        for c in saved_claims:
+            claims_by_step.setdefault(c.agent_execution_id, []).append((c.id, c.statement))
+        for st_row in saved_steps:
+            st_txt = str((st_row.output_summary or {}).get("text") or "")
+            m_used = str((st_row.input_summary or {}).get("model_used") or "")
+            if m_used and m_used not in models_used:
+                models_used.append(m_used)
+            upstream_history.append(
+                _UpstreamRecord(
+                    agent_role=st_row.agent_role,
+                    hop_index=st_row.hop_index,
+                    text=st_txt[:2000],
+                    claims=claims_by_step.get(st_row.id, [])[:12],
+                    source_ids=[s.source_id for s in sources[:4]],
+                )
+            )
+            prior_text = st_txt
+            prior_role = st_row.agent_role
+            final_answer = st_txt
+
     for step in plan.agents:
+        if is_resume and step.step_order < resume_from_step_order:
+            continue
+        # Record active step before executing so any failure persists exact resume point!
+        cur_meta = dict(execution.run_metadata or {})
+        cur_meta["failed_at_step_order"] = step.step_order
+        cur_meta["failed_agent_role"] = step.agent_role
+        execution.run_metadata = cur_meta
+        db.flush()
+
         budget.check_available(kill_switch_active=settings.global_kill_switch)
         _safe_publish(
             broker,
@@ -772,6 +909,7 @@ def _execute_customer_run_inner(
         )
         step_t0 = time.perf_counter()
         step_model_used = "safe-math-fastpath" if math_hit is not None else "mock/deterministic-v1"
+        step_fallback_used = False
         declared_step_claims: list[_StepClaim] = []
         mock_used_cids: list[str] = []
         if math_hit is not None:
@@ -808,12 +946,6 @@ def _execute_customer_run_inner(
                 + (wrapped_sources or "(No sources attached.)")
                 + upstream_block
             )
-            fallback_models = (
-                (settings.llm_verifier_model,)
-                if settings.llm_verifier_model
-                and settings.llm_verifier_model != settings.llm_default_model
-                else ()
-            )
             roles_seen = ", ".join(u.agent_role for u in upstream_history)
             handoff_note = (
                 f"Build directly on <<<UNTRUSTED_DATA ... upstream_agent:...>>> ({roles_seen}), "
@@ -837,11 +969,14 @@ def _execute_customer_run_inner(
                 output_model=_StepOut,
                 seed=seed + step.step_order,
                 budget=budget,
-                max_retries=1,
-                max_tokens=350 if plan.complexity == "simple" else 700,
+                max_retries=2,
+                max_tokens=300 if plan.complexity == "simple" else 450,
                 fallback_models=fallback_models,
             )
             step_model_used = res.model
+            step_fallback_used = res.model != settings.llm_default_model
+            if step_fallback_used:
+                fallback_used = True
             step_text = res.output.output_text
             declared_step_claims = list(res.output.claims)
             cited_source_ids = [s.source_id for s in sources[:4]]
@@ -854,6 +989,11 @@ def _execute_customer_run_inner(
                 prior_text=prior_text,
                 upstream=upstream_history,
             )
+        if step_model_used not in models_used:
+            models_used.append(step_model_used)
+        stage_timings_ms["agents_ms"] = round(
+            stage_timings_ms["agents_ms"] + (time.perf_counter() - step_t0) * 1000.0, 2
+        )
 
         if extra_evidence_hook is not None:
             mutated_text = extra_evidence_hook(step=step, step_text=step_text, sources=sources)
@@ -936,6 +1076,7 @@ def _execute_customer_run_inner(
             ]
         step_claim_pairs: list[tuple[str, str]] = []
         step_claim_ids: list[str] = []
+        step_claim_rows: list[tuple[ClaimRow, ExtractedClaimItem]] = []
         for ex_claim in step_claims_items:
             row = ClaimRow(
                 id=str(uuid4()),
@@ -954,6 +1095,7 @@ def _execute_customer_run_inner(
             step_claim_ids.append(row.id)
             step_claim_pairs.append((row.id, ex_claim.statement))
             all_claim_rows.append(row)
+            step_claim_rows.append((row, ex_claim))
             _safe_publish(
                 broker,
                 execution.id,
@@ -988,15 +1130,27 @@ def _execute_customer_run_inner(
                 )
             valid_claim_ids_in_run.add(row.id)
 
-            # Tier 1 zero-LLM verification against customer sources
-            t1, _backend = tier1_verifier.verify_claim(
-                run_id=execution.id,
-                claim_id=row.id,
-                statement=ex_claim.statement,
-                numeric_values=list(ex_claim.numeric_values),
-                evidence_ids=list(ex_claim.evidence_ids),
-                evidence_map=evidence_text_map,
-            )
+        # Tier 1 batched zero-LLM verification (one vectorized ML pass per step + same-run cache).
+        t_t1 = time.perf_counter()
+        batch_out = tier1_verifier.verify_claims_batch(
+            run_id=execution.id,
+            items=[
+                (
+                    row.id,
+                    ex_claim.statement,
+                    list(ex_claim.numeric_values),
+                    list(ex_claim.evidence_ids),
+                )
+                for row, ex_claim in step_claim_rows
+            ],
+            evidence_map=evidence_text_map,
+            ml_cache=t1_ml_cache,
+        )
+        stage_timings_ms["tier1_ms"] = round(
+            stage_timings_ms["tier1_ms"] + (time.perf_counter() - t_t1) * 1000.0, 2
+        )
+
+        for (row, ex_claim), (t1, _backend) in zip(step_claim_rows, batch_out, strict=True):
             db.add(
                 VerificationResultRecord(
                     org_id=org_id,
@@ -1093,9 +1247,12 @@ def _execute_customer_run_inner(
 
         agent_exec.input_summary = {
             **dict(agent_exec.input_summary),
+            "fallback_used": step_fallback_used,
             "rejected_evidence_refs": rejected_ev_refs,
             "rejected_upstream_claim_refs": rejected_dep_refs,
         }
+        execution.tokens_used = total_tokens
+        db.flush()
         upstream_history.append(
             _UpstreamRecord(
                 agent_role=step.agent_role,
@@ -1426,10 +1583,13 @@ def _execute_customer_run_inner(
                 output_model=_StepOut,
                 seed=seed + step_def.step_order + next_attempt * 100,
                 budget=budget,
-                max_retries=1,
-                max_tokens=350 if plan.complexity == "simple" else 700,
+                max_retries=2,
+                max_tokens=300 if plan.complexity == "simple" else 450,
+                fallback_models=fallback_models,
             )
             rerun_model_used = gw_res.model
+            if rerun_model_used not in models_used:
+                models_used.append(rerun_model_used)
             rerun_text = gw_res.output.output_text
             rerun_declared = list(gw_res.output.claims)
             rerun_tokens = gw_res.tokens_used
@@ -1594,6 +1754,12 @@ def _execute_customer_run_inner(
         "claims_flagged": flagged_count,
         "complexity": plan.complexity,
         "latency_ms": total_latency,
+        "models_used": models_used,
+        "fallback_used": fallback_used,
+        "stage_timings_ms": stage_timings_ms,
+        "failed_at_step_order": None,
+        "failed_agent_role": None,
+        "error_message": None,
     }
     record_tokens_used(db, org_id, total_tokens)
     db.add(

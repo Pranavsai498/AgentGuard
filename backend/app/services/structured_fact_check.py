@@ -138,7 +138,11 @@ _METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("revenue", re.compile(r"\b(?:revenue|sales|top\s+line|turnover)\b", re.I)),
     (
         "customers",
-        re.compile(r"\b(?:active\s+customers?|enterprise\s+customers?|customers?)\b", re.I),
+        re.compile(
+            r"\b(?:active\s+(?:customers?|accounts?)|enterprise\s+(?:customers?|accounts?)|"
+            r"customer\s+accounts?|customers?|accounts?|subscribers?)\b",
+            re.I,
+        ),
     ),
     ("churn", re.compile(r"\b(?:churn(?:\s+rate)?|attrition)\b", re.I)),
     ("retention", re.compile(r"\b(?:net\s+retention|retention(?:\s+rate)?)\b", re.I)),
@@ -165,7 +169,10 @@ _PRIOR_MARKER_RE = re.compile(
     re.IGNORECASE,
 )
 _GUIDANCE_MARKER_RE = re.compile(r"\b(?:guidance|forecast|projected|outlook)\b", re.IGNORECASE)
-_CLAUSE_SEP_RE = re.compile(r";|\band\b|\bwhile\b|\bwhereas\b|(?<!\d),(?!\d{3}\b)", re.IGNORECASE)
+_CLAUSE_SEP_RE = re.compile(
+    r";|\band\b|\bwhile\b|\bwhereas\b|\bwith\b|(?<!\d),(?!\d{3}\b)",
+    re.IGNORECASE,
+)
 
 _TITLE_NAME_RE = re.compile(
     r"\b(?:CFO|CEO|CTO|COO|CMO|VP|President|Founder|Director|Chair(?:man|person)?)\s+"

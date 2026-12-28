@@ -279,6 +279,23 @@ export async function fetchExecutionDag(
   );
 }
 
+export async function fetchRecordedDemoRun(): Promise<SplitScreenDemoResponse> {
+  return requestJson<SplitScreenDemoResponse>("/demo/recorded-run", { method: "GET" }, null);
+}
+
+export async function resumeCustomerRun(
+  accessToken: string,
+  orgId: string,
+  executionId: string,
+): Promise<CustomerRunDetailResponse> {
+  return requestJson<CustomerRunDetailResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/customer/runs/${encodeURIComponent(executionId)}/resume`,
+    { method: "POST" },
+    accessToken,
+    LONG_REQUEST_TIMEOUT_MS,
+  );
+}
+
 export async function runSplitScreenDemo(
   payload: {
     topology: "linear" | "star" | "mesh";

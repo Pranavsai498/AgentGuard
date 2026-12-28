@@ -441,6 +441,28 @@ def _run_split_screen(
     )
 
 
+@router.get(
+    "/demo/recorded-run",
+    summary="Serve the saved real LIVE run replay clearly labeled 'Recorded run'",
+)
+def get_recorded_demo_run() -> dict[str, Any]:
+    """Return a pre-recorded real run for stage demo safety if live API/network fails."""
+    import json
+    from pathlib import Path as FilePath
+
+    repo_root = FilePath(__file__).resolve().parents[3]
+    rec_path = repo_root / "experiments" / "recorded_demo_run.json"
+    if not rec_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Recorded demo run artifact not found.",
+        )
+    payload: dict[str, Any] = json.loads(rec_path.read_text(encoding="utf-8"))
+    payload["recorded_run"] = True
+    payload["label"] = "Recorded run"
+    return payload
+
+
 @router.post(
     "/demo/split-screen-preview",
     response_model=SplitScreenDemoResponse,

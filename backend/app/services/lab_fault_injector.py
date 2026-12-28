@@ -308,6 +308,12 @@ def run_unprotected_lab_pipeline(
                 + wrap_untrusted_data_block("source:Lab Source id=src-1", effective_source[:2500])
                 + ("\n\n" + upstream_block if upstream_block else "")
             )
+            fb_models = (
+                (settings.llm_verifier_model,)
+                if settings.llm_verifier_model
+                and settings.llm_verifier_model != settings.llm_default_model
+                else ()
+            )
             gw_res = gateway.generate_structured(
                 model=settings.llm_default_model,
                 system_prompt=(
@@ -318,8 +324,9 @@ def run_unprotected_lab_pipeline(
                 output_model=_StepOut,
                 seed=seed + step.step_order,
                 budget=budget,
-                max_retries=1,
+                max_retries=2,
                 max_tokens=300,
+                fallback_models=fb_models,
             )
             step_text = gw_res.output.output_text
             step_tokens = gw_res.tokens_used

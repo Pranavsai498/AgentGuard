@@ -45,24 +45,28 @@ Open `http://127.0.0.1:5173` (signed in as `admin` or `analyst`).
 
 ## 1:15 – 1:45 | Measured Benchmark Numbers (`experiments/benchmark_summary.md`)
 
-Run with **real** `sentence-transformers/all-MiniLM-L6-v2` + `cross-encoder/nli-deberta-v3-small` on CPU
-(fails loudly if models cannot load): `.\.venv\Scripts\python.exe scripts\run_benchmark.py --mode MOCK`
+Lead with **real LIVE Gemini results** (with real `sentence-transformers/all-MiniLM-L6-v2` +
+`cross-encoder/nli-deberta-v3-small` on CPU; `scripts/run_benchmark.py` fails loudly if models
+cannot load):
 
-**MOCK Mode (`hf_cpu_real`, `32/32` cases: `12` clean, `20` faulted across all 5 fault types):**
+**LIVE Mode — Gemini (`hf_cpu_real`, `32/32` completed: `12` clean, `20` faulted, `0` errored runs):**
 
-| System | Catch Rate | False Alarm Rate | Repair Success | Avg Affected Steps |
-|---|---:|---:|---:|---:|
-| Unprotected | `0.0%` (0/20) | `0.0%` (0/12) | `0.0%` (0/20) | `3.2` |
-| 3x Majority Vote | `40.0%` (8/20) | `0.0%` (0/12) | `0.0%` (0/20) | `4.0` |
-| AgentGuard | `100.0%` (20/20) | `0.0%` (0/12) | `100.0%` (20/20) | `1.8` |
+| Metric | Before | After |
+|---|---:|---:|
+| Errored / timed-out runs | `11 / 32` | **`0 / 32`** |
+| Fault catch rate | `50.0%` (`10/20`) | **`95.0%` (`19/20`)** |
+| Fault repair success | `50.0%` (`10/20`) | **`85.0%` (`17/20`)** |
+| Clean false alarm rate | `8.3%` (`1/12`) | `8.3%` (`1/12`, `clean-retention`) |
+| Avg full LIVE latency | `95.2 s` | **`25.6 s`** |
+| Real Tier 1 CPU latency (`154` checks) | mean `220.9 ms`, p95 `296.2 ms` | mean **`35.7 ms`**, p95 **`132.2 ms`** *(p95 above 50 ms)* |
 
-- Real Tier 1 CPU latency (`184` checks): median **`113.544 ms`**, mean **`118.619 ms`**, p95 **`158.806 ms`** (cold load: `23.4 s`).
-- Unsupported claims and hidden instructions are now **removed**, affected agents re-run, remaining facts re-verified, and removed text disclosed explicitly.
+- Non-perfect LIVE cases (disclose honestly): `clean-retention` (`1` false alarm), `fault-date-2`
+  & `fault-contra-3` (`provisional`), `fault-date-4` (`needs_attention` / counted as miss).
+- **Stage Backup:** if live Wi-Fi or Gemini fails on stage, click **`Replay Recorded Run`** on
+  **Live Demo** (`GET /demo/recorded-run`), clearly badged **`Recorded run`**.
 
-**LIVE Mode — Gemini (`hf_cpu_real`, `32/32` attempted: `12` clean, `20` faulted, `--live-only-agentguard`):**
-- Real Tier 1 CPU latency (`106` checks): median **`236.184 ms`**, p95 **`296.178 ms`** (cold load: `15.5 s`).
-- Raw across all 32 attempts (incl. provider/timeout errors): `50.0%` catch/repair (`10/20`), `8.3%` false alarm (`1/12`, `clean-retention`), `11` Gemini `ServiceUnavailableError`/`APIConnectionError`/`90s` timeout errors (including all `4` `hidden_instruction` cases).
-- Completed without provider error (`21/32`: `11` clean, `10` faulted): **`10/10` caught & repaired (`0` missed faults)**, **`1/11` false alarm (`9.1%`)**.
+**Secondary MOCK Mode (`hf_cpu_real`, `32/32` cases: `12` clean, `20` faulted):**
+- Unprotected `0/20` · 3x Majority Vote `8/20` (`40.0%`) · **AgentGuard `20/20` caught & repaired, `0/12` false alarms** (Tier 1 median **`75.74 ms`**, p95 **`105.20 ms`**, avg run **`357.73 ms`**).
 
 ## 1:45 – 2:15 | Honest Limits
 

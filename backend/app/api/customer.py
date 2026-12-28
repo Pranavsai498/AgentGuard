@@ -215,6 +215,11 @@ class CustomerRunDetailResponse(BaseModel):
     claims: list[dict[str, Any]]
     verifications: list[dict[str, Any]]
     incident: dict[str, Any] | None = None
+    models_used: list[str] = Field(default_factory=list)
+    fallback_used: bool = False
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
+    failed_at_step_order: int | None = None
+    error_message: str | None = None
     created_at: datetime
 
 
@@ -880,8 +885,83 @@ def _build_run_detail(db: Session, org_id: str, execution_id: str) -> CustomerRu
             for vr in verifs
         ],
         incident=(_incident_to_dict(inc) if inc is not None else None),
+        models_used=list(meta.get("models_used") or []),
+        fallback_used=bool(meta.get("fallback_used", False)),
+        stage_timings_ms=dict(meta.get("stage_timings_ms") or {}),
+        failed_at_step_order=(
+            int(meta["failed_at_step_order"])
+            if meta.get("failed_at_step_order") is not None
+            else None
+        ),
+        error_message=str(meta["error_message"]) if meta.get("error_message") else None,
         created_at=ci.created_at,
     )
+
+
+@router.post(
+    "/runs/{execution_id}/resume",
+    response_model=CustomerRunDetailResponse,
+    summary="Resume a failed customer run strictly from the failed step",
+)
+def resume_customer_run(
+    request: Request,
+    execution_id: Annotated[str, Path(min_length=1, max_length=64)],
+    principal: Annotated[OrgPrincipal, Depends(require_org_role(*_CUSTOMER_ROLES))],
+    db: Annotated[Session, Depends(get_db)],
+) -> CustomerRunDetailResponse:
+    """Continue a failed run using its already-persisted completed steps and evidence."""
+    row = db.execute(
+        select(CustomerInput, WorkflowExecution)
+        .join(WorkflowExecution, WorkflowExecution.id == CustomerInput.workflow_execution_id)
+        .where(
+            CustomerInput.org_id == principal.org_id,
+            CustomerInput.workflow_execution_id == execution_id,
+            CustomerInput.deleted_by_customer.is_(False),
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found.")
+    ci: CustomerInput = row[0]
+    ex: WorkflowExecution = row[1]
+    if ex.status != "failed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only failed runs can be resumed (current status: '{ex.status}').",
+        )
+    meta = dict(ex.run_metadata or {})
+    resume_from = int(meta.get("failed_at_step_order") or 0)
+    settings: Settings = request.app.state.settings
+    tier1: Tier1Verifier = request.app.state.tier1_verifier
+    tier2: Tier2Verifier = request.app.state.tier2_verifier
+    gateway: LiteLLMGateway = request.app.state.llm_gateway
+    broker: ExecutionBroker = request.app.state.execution_broker
+    run_mode = RuntimeMode(ex.mode) if ex.mode in {"MOCK", "LIVE"} else settings.app_mode
+    try:
+        summary = execute_customer_run(
+            db=db,
+            org_id=principal.org_id,
+            user_id=principal.user.user_id,
+            actor_role=principal.role.value,
+            customer_input=ci,
+            settings=settings,
+            mode=run_mode,
+            seed=ex.seed,
+            token_budget=ex.token_budget,
+            time_limit_seconds=max(ex.time_limit_seconds, 120),
+            tier1_verifier=tier1,
+            tier2_verifier=tier2,
+            gateway=gateway,
+            broker=broker,
+            run_kind=ci.run_kind,
+            resume_execution=ex,
+            resume_from_step_order=resume_from,
+        )
+    except LLMGatewayError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Resume failed at step {resume_from}: {type(exc).__name__}.",
+        ) from exc
+    return _build_run_detail(db, principal.org_id, summary.execution_id)
 
 
 @router.post(

@@ -11,6 +11,12 @@ export interface HealthResponse {
   llm_key_configured: boolean;
   database_configured: boolean;
   auth_configured: boolean;
+  ml_enabled?: boolean;
+  ml_loaded?: boolean;
+  ml_load_error?: string | null;
+  llm_model?: string;
+  llm_verifier_model?: string;
+  llm_fallback_configured?: boolean;
   timestamp: string;
 }
 
@@ -206,6 +212,9 @@ export interface SplitScreenDemoResponse {
   fault_kind?: LabFaultKind;
   target_agent?: string;
   simulated_fault_label?: string | null;
+  recorded_run?: boolean;
+  label?: string;
+  recorded_at_utc?: string;
   frames: SplitScreenFrame[];
 }
 
@@ -387,6 +396,11 @@ export interface CustomerRunDetailResponse {
     checked_at?: string;
   }>;
   incident?: IncidentReportResponse | null;
+  models_used?: string[];
+  fallback_used?: boolean;
+  stage_timings_ms?: Record<string, number>;
+  failed_at_step_order?: number | null;
+  error_message?: string | null;
   created_at: string;
 }
 

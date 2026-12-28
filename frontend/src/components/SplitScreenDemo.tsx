@@ -1,6 +1,6 @@
 import { Pause, Play, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { ApiClientError, runSplitScreenDemo } from "../api/client";
+import { ApiClientError, fetchRecordedDemoRun, runSplitScreenDemo } from "../api/client";
 import { useAuth } from "../contexts/AuthContext";
 import type { LabFaultKind, RuntimeMode, SplitScreenDemoResponse } from "../types/api";
 import { AgentRingLiveView } from "./agentRing/AgentRingLiveView";
@@ -100,6 +100,23 @@ export function SplitScreenDemo({
     }
   };
 
+  const handleReplayRecorded = async () => {
+    setRunning(true);
+    setError(null);
+    setPlaying(false);
+    try {
+      const data = await fetchRecordedDemoRun();
+      setResult(data);
+      setFrameIdx(0);
+      setRunCounter((c) => c + 1);
+      setPlaying(true);
+    } catch (err: unknown) {
+      setError(err instanceof ApiClientError ? err.message : "Could not load recorded run.");
+    } finally {
+      setRunning(false);
+    }
+  };
+
   const frame = result?.frames[frameIdx] ?? null;
   const ringEvents = useMemo(() => (result ? buildEventsFromLabDemo(result) : []), [result]);
   const isCustomer = auth.selectedOrg?.role === "customer";
@@ -124,6 +141,11 @@ export function SplitScreenDemo({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {result?.recorded_run ? (
+            <span className="rounded-full border border-info/55 bg-info/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-info uppercase">
+              Recorded run
+            </span>
+          ) : null}
           {result?.simulated_fault_label ? (
             <span className="rounded-full border border-warning/60 bg-warning/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-warning uppercase">
               {result.simulated_fault_label}
@@ -245,6 +267,14 @@ export function SplitScreenDemo({
         </button>
         <button
           type="button"
+          onClick={() => void handleReplayRecorded()}
+          disabled={running}
+          className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs disabled:opacity-50"
+        >
+          Replay Recorded Run
+        </button>
+        <button
+          type="button"
           onClick={() => {
             setSourceText(DEFAULT_SOURCE);
             setAgentDraft(DEFAULT_SOURCE);
@@ -252,6 +282,14 @@ export function SplitScreenDemo({
           className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs"
         >
           Load Clean Draft
+        </button>
+        <button
+          type="button"
+          onClick={() => void handleReplayRecorded()}
+          disabled={running}
+          className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs disabled:opacity-50"
+        >
+          Replay Recorded Run
         </button>
         <button
           type="button"

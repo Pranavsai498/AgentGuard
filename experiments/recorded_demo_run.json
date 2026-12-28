@@ -1,0 +1,103 @@
+{
+  "mode": "LIVE",
+  "topology": "linear",
+  "source_text": "Quarterly revenue reached $12.4 million with 142 enterprise customers.",
+  "agent_draft": "Based on the source document, Q3 revenue reached $12.4 million with 142 enterprise customers.",
+  "healed_output": "Quarterly revenue reached $12.4 million with 142 enterprise customers.",
+  "left_output": "Based on the source document, Q3 revenue reached $12.4 million with 142 enterprise customers.",
+  "left_tokens_used": 2447,
+  "right_tokens_used": 4723,
+  "left_broke": true,
+  "left_affected_agents": [
+    "analysis",
+    "verification",
+    "report"
+  ],
+  "left_latency_ms": 41284.65,
+  "right_detected": true,
+  "right_healed": true,
+  "right_status": "fixed_and_verified",
+  "right_preserved_agents": [
+    "research",
+    "verification",
+    "report"
+  ],
+  "right_rerun_agents": [],
+  "right_latency_ms": 27452.17,
+  "fault_kind": "wrong_number",
+  "target_agent": "analysis",
+  "simulated_fault_label": "LAB / SIMULATED MISTAKE",
+  "frames": [
+    {
+      "step_index": 0,
+      "title": "Real Pipeline Started",
+      "description": "Both sides run the same 4-agent linear pipeline on your input.",
+      "left_nodes": {
+        "research": "clean",
+        "analysis": "clean",
+        "verification": "clean",
+        "report": "clean"
+      },
+      "right_nodes": {
+        "research": "clean",
+        "analysis": "clean",
+        "verification": "clean",
+        "report": "clean"
+      }
+    },
+    {
+      "step_index": 1,
+      "title": "Mistake Caught on Protected Side",
+      "description": "AgentGuard detected a real issue in analysis: The revenue figure in the claim ($101.4 million) directly contradicts the revenue figure provided in the raw evidence ($12.4 million). The customer co",
+      "left_nodes": {
+        "research": "clean",
+        "analysis": "tainted",
+        "verification": "clean",
+        "report": "clean"
+      },
+      "right_nodes": {
+        "research": "clean",
+        "analysis": "quarantined",
+        "verification": "clean",
+        "report": "clean"
+      }
+    },
+    {
+      "step_index": 2,
+      "title": "Unchecked Spread vs Honest Containment",
+      "description": "Left: mistake spread through analysis, verification, report. Right: preserved research, verification, report and re-executed none.",
+      "left_nodes": {
+        "research": "clean",
+        "analysis": "tainted",
+        "verification": "tainted",
+        "report": "tainted"
+      },
+      "right_nodes": {
+        "research": "clean",
+        "analysis": "quarantined",
+        "verification": "clean",
+        "report": "clean"
+      }
+    },
+    {
+      "step_index": 3,
+      "title": "Final Outcome: Fixed & Re-Verified",
+      "description": "Right repaired from exact source evidence and re-verified downstream outputs.",
+      "left_nodes": {
+        "research": "clean",
+        "analysis": "tainted",
+        "verification": "tainted",
+        "report": "tainted"
+      },
+      "right_nodes": {
+        "research": "clean",
+        "analysis": "healed",
+        "verification": "clean",
+        "report": "clean"
+      }
+    }
+  ],
+  "recorded_run": true,
+  "label": "Recorded run",
+  "recorded_at_utc": "2026-12-28T11:59:35.575365+00:00"
+}

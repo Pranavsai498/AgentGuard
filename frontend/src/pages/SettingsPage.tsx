@@ -102,6 +102,50 @@ export function SettingsPage({ health }: SettingsPageProps) {
         </span>
       </section>
 
+      {health.data ? (
+        <section
+          aria-label="Deployment Runtime Health"
+          className="rounded-xl border border-border-strong bg-obsidian p-4 text-xs text-ivory"
+        >
+          <div className="font-heading text-xs font-semibold tracking-[0.06em] text-gold-soft uppercase">
+            Live Host Status (/health)
+          </div>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            <div>
+              <span className="text-text-muted">LLM Configured:</span>{" "}
+              <strong className={health.data.llm_key_configured ? "text-success" : "text-warning"}>
+                {health.data.llm_key_configured ? "Yes" : "No (MOCK only)"}
+              </strong>
+              {health.data.llm_model ? (
+                <div className="font-mono text-[10px] text-text-muted">
+                  {health.data.llm_model}
+                  {health.data.llm_fallback_configured
+                    ? ` → fallback: ${health.data.llm_verifier_model}`
+                    : ""}
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <span className="text-text-muted">ML Models (MiniLM + DeBERTa):</span>{" "}
+              <strong className={health.data.ml_loaded ? "text-success" : "text-warning"}>
+                {health.data.ml_loaded
+                  ? "Loaded on host"
+                  : health.data.ml_enabled === false
+                    ? "Disabled on this host (rules-only)"
+                    : "Not loaded / unavailable"}
+              </strong>
+              {health.data.ml_load_error ? (
+                <div className="font-mono text-[10px] text-error">{health.data.ml_load_error}</div>
+              ) : null}
+            </div>
+            <div>
+              <span className="text-text-muted">Mode:</span>{" "}
+              <strong className="font-mono text-ivory">{health.data.mode}</strong>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {settings?.allow_same_provider_verifier ||
       settings?.enable_tier1_ml === false ||
       (settings && !settings.tier1_ml_loaded) ? (

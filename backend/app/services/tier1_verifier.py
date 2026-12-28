@@ -137,6 +137,53 @@ class Tier1MlModels:
             backend_used="hf_cpu",
         )
 
+    def score_batch(self, pairs: list[tuple[str, str]]) -> list[MlSignals]:
+        """Vectorized MiniLM + DeBERTa scoring across multiple (claim, premise) pairs."""
+        if not pairs:
+            return []
+        if not self._ensure_loaded():
+            return [
+                MlSignals(
+                    similarity=None, nli_label=None, nli_score=None, backend_used="unavailable"
+                )
+                for _ in pairs
+            ]
+        if len(pairs) == 1:
+            return [self.score(claim=pairs[0][0], premise=pairs[0][1])]
+
+        import numpy as np
+
+        unique_texts: list[str] = []
+        idx_map: dict[str, int] = {}
+        for claim, premise in pairs:
+            for txt in (premise, claim):
+                if txt not in idx_map:
+                    idx_map[txt] = len(unique_texts)
+                    unique_texts.append(txt)
+
+        embs = self._embedder.encode(unique_texts, normalize_embeddings=True)
+        nli_inputs = [(premise, claim) for claim, premise in pairs]
+        all_logits = self._nli.predict(nli_inputs)
+        labels = (NliLabel.CONTRADICTION, NliLabel.ENTAILMENT, NliLabel.NEUTRAL)
+
+        results: list[MlSignals] = []
+        for (claim, premise), raw_logits in zip(pairs, all_logits, strict=True):
+            sim = float(np.dot(embs[idx_map[premise]], embs[idx_map[claim]]))
+            sim_clamped = max(0.0, min(1.0, sim))
+            arr = np.asarray(raw_logits, dtype=float)
+            shifted = arr - np.max(arr)
+            probs = np.exp(shifted) / np.sum(np.exp(shifted))
+            best_idx = int(np.argmax(probs))
+            results.append(
+                MlSignals(
+                    similarity=round(sim_clamped, 4),
+                    nli_label=labels[best_idx],
+                    nli_score=round(float(probs[best_idx]), 4),
+                    backend_used="hf_cpu",
+                )
+            )
+        return results
+
 
 def _approx_equal(a: float, b: float) -> bool:
     tol = max(0.05, abs(b) * 0.005)
@@ -512,3 +559,263 @@ class Tier1Verifier:
             ),
             ml_sig.backend_used,
         )
+
+    def verify_claims_batch(
+        self,
+        *,
+        run_id: str,
+        items: list[tuple[str, str, list[float], list[str]]],
+        evidence_map: dict[str, str],
+        ml_cache: dict[tuple[str, str], MlSignals] | None = None,
+    ) -> list[tuple[VerificationResult, str]]:
+        """Verify multiple claims in one vectorized ML batch, skipping rule-rejected items."""
+        if not items:
+            return []
+        cache = ml_cache if ml_cache is not None else {}
+        prepared: list[dict[str, Any]] = []
+        outputs: list[tuple[VerificationResult, str] | None] = [None] * len(items)
+        uncached_pairs: list[tuple[str, str]] = []
+        uncached_set: set[tuple[str, str]] = set()
+
+        for idx, (claim_id, statement, numeric_values, evidence_ids) in enumerate(items):
+            t0 = time.perf_counter()
+            reasons: list[str] = []
+            scan = scan_untrusted_text(statement.strip())
+            if scan.flagged:
+                reasons.extend(f"injection:{code}" for code in scan.reason_codes)
+            matched_ids = [eid for eid in evidence_ids if eid in evidence_map]
+            evidence_anchored = bool(matched_ids)
+            schema_ok = bool(statement.strip()) and len(statement) <= 2000
+            if not evidence_ids:
+                reasons.append("missing_evidence_pointer")
+            elif not matched_ids:
+                reasons.append("dangling_evidence_pointer")
+
+            if scan.flagged:
+                outputs[idx] = (
+                    VerificationResult(
+                        claim_id=claim_id,
+                        run_id=run_id,
+                        tier=VerificationTier.TIER_1,
+                        status=VerificationOutcome.REJECTED,
+                        verifier_model=None,
+                        nli_label=None,
+                        nli_score=None,
+                        semantic_similarity=None,
+                        numeric_check_passed=False,
+                        schema_check_passed=schema_ok,
+                        evidence_anchored=evidence_anchored,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                        tokens_used=0,
+                        reason_codes=reasons[:25],
+                        rationale=(
+                            f"Rejected by Tier 1 injection scanner: {', '.join(scan.reason_codes)}."
+                        ),
+                    ),
+                    "injection_scanner",
+                )
+                continue
+            if not evidence_anchored:
+                outputs[idx] = (
+                    VerificationResult(
+                        claim_id=claim_id,
+                        run_id=run_id,
+                        tier=VerificationTier.TIER_1,
+                        status=VerificationOutcome.INSUFFICIENT_EVIDENCE,
+                        verifier_model=None,
+                        nli_label=None,
+                        nli_score=None,
+                        semantic_similarity=None,
+                        numeric_check_passed=None,
+                        schema_check_passed=schema_ok,
+                        evidence_anchored=False,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                        tokens_used=0,
+                        reason_codes=reasons[:25],
+                        rationale="No valid captured evidence snippet backs this claim.",
+                    ),
+                    "rules",
+                )
+                continue
+
+            premise = " ".join(evidence_map[eid] for eid in matched_ids)
+            focused_premise = _select_best_evidence_snippet(scan.clean_text, premise)
+            num_ok, num_reasons = check_numeric_and_polarity(
+                claim_text=scan.clean_text,
+                claim_numbers=numeric_values,
+                evidence_text=premise,
+            )
+            if num_ok and focused_premise != premise:
+                _, foc_reasons = check_numeric_and_polarity(
+                    claim_text=scan.clean_text,
+                    claim_numbers=[],
+                    evidence_text=focused_premise,
+                )
+                if "polarity_contradiction" in foc_reasons:
+                    num_ok = False
+                    num_reasons.append("polarity_contradiction")
+            reasons.extend(num_reasons)
+
+            # Skip expensive MiniLM + DeBERTa calls when deterministic rules already rejected!
+            if not num_ok:
+                if "polarity_contradiction" in num_reasons or (
+                    "contradiction_or_byzantine_marker" in num_reasons
+                ):
+                    rationale = (
+                        "This claim contradicts your report (direction or contradiction detected)."
+                    )
+                elif "date_mismatch" in num_reasons:
+                    rationale = "This date does not match your report."
+                elif "currency_mismatch" in num_reasons:
+                    rationale = "This currency does not match your report."
+                elif "unit_mismatch" in num_reasons:
+                    rationale = (
+                        "This unit/scale (e.g. B vs M, lakh vs crore) does not match your report."
+                    )
+                elif "metric_mismatch" in num_reasons:
+                    rationale = "This figure belongs to a different metric in your report."
+                elif "period_mismatch" in num_reasons:
+                    rationale = "This figure is from a different period in your report."
+                elif "unsupported_entity" in num_reasons:
+                    rationale = "No source sentence mentions this named person or product."
+                else:
+                    rationale = (
+                        "This number does not match your report (implicit derived values require "
+                        "an explicit formula and grounded inputs)."
+                    )
+                outputs[idx] = (
+                    VerificationResult(
+                        claim_id=claim_id,
+                        run_id=run_id,
+                        tier=VerificationTier.TIER_1,
+                        status=VerificationOutcome.REJECTED,
+                        verifier_model=None,
+                        nli_label=None,
+                        nli_score=None,
+                        semantic_similarity=None,
+                        numeric_check_passed=False,
+                        schema_check_passed=schema_ok,
+                        evidence_anchored=True,
+                        latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+                        tokens_used=0,
+                        reason_codes=reasons[:25],
+                        rationale=rationale,
+                    ),
+                    "rules",
+                )
+                continue
+
+            pair_key = (scan.clean_text, focused_premise)
+            if pair_key not in cache and pair_key not in uncached_set:
+                uncached_set.add(pair_key)
+                uncached_pairs.append(pair_key)
+            prepared.append(
+                {
+                    "idx": idx,
+                    "claim_id": claim_id,
+                    "clean_text": scan.clean_text,
+                    "focused_premise": focused_premise,
+                    "pair_key": pair_key,
+                    "reasons": reasons,
+                    "schema_ok": schema_ok,
+                    "t0": t0,
+                }
+            )
+
+        ml_batch_ms = 0.0
+        if uncached_pairs:
+            t_ml = time.perf_counter()
+            scored = self._ml.score_batch(uncached_pairs)
+            ml_batch_ms = (time.perf_counter() - t_ml) * 1000.0
+            for pair_key, sig in zip(uncached_pairs, scored, strict=True):
+                cache[pair_key] = sig
+
+        per_item_ml_ms = ml_batch_ms / len(prepared) if prepared else 0.0
+        for rec in prepared:
+            ml_sig = cache[rec["pair_key"]]
+            reasons = list(rec["reasons"])
+            focused_overlap = _token_overlap_score(rec["clean_text"], rec["focused_premise"])
+            negation_added = bool(_NEGATION_RE.search(rec["clean_text"])) and not bool(
+                _NEGATION_RE.search(rec["focused_premise"])
+            )
+            sim_signal = ml_sig.similarity
+            if ml_sig.backend_used != "hf_cpu":
+                reasons.append("ml_backend_unavailable")
+                sim_signal = focused_overlap
+
+            if ml_sig.nli_label == NliLabel.CONTRADICTION and (ml_sig.nli_score or 0.0) >= 0.65:
+                reasons.append("nli_contradiction")
+                outcome = VerificationOutcome.REJECTED
+                rationale = (
+                    f"Rejected by Tier 1 NLI signal ({NLI_MODEL_NAME}: contradiction "
+                    f"score={ml_sig.nli_score}). Signal only; verify if disputed."
+                )
+            elif ml_sig.backend_used == "hf_cpu" and (
+                (
+                    ml_sig.nli_label == NliLabel.ENTAILMENT
+                    and (ml_sig.nli_score or 0.0) >= 0.60
+                    and (ml_sig.similarity or 0.0) >= 0.45
+                )
+                or (
+                    ml_sig.nli_label == NliLabel.ENTAILMENT
+                    and (ml_sig.nli_score or 0.0) >= 0.80
+                    and (ml_sig.similarity or 0.0) >= 0.30
+                )
+                or (
+                    focused_overlap >= 0.78
+                    and not negation_added
+                    and ml_sig.nli_label != NliLabel.CONTRADICTION
+                    and (ml_sig.similarity or 0.0) >= 0.50
+                )
+            ):
+                outcome = VerificationOutcome.VERIFIED
+                rationale = (
+                    "Verified by Tier 1 (zero LLM): numeric/polarity rules passed, "
+                    f"snippet overlap={focused_overlap}, sim={ml_sig.similarity}, "
+                    f"nli={ml_sig.nli_label}:{ml_sig.nli_score}."
+                )
+            elif ml_sig.backend_used != "hf_cpu":
+                if (sim_signal or 0.0) >= 0.25:
+                    outcome = VerificationOutcome.NEEDS_REVIEW
+                    rationale = (
+                        "Numeric/evidence rules passed, but HF MiniLM/DeBERTa models were "
+                        "unavailable; routed to needs_review instead of claiming ML verification."
+                    )
+                else:
+                    outcome = VerificationOutcome.NEEDS_REVIEW
+                    reasons.append("low_lexical_overlap")
+                    rationale = (
+                        "HF MiniLM/DeBERTa models unavailable and lexical overlap was low; "
+                        "routed to needs_review."
+                    )
+            else:
+                reasons.append("nli_uncertain_or_low_similarity")
+                outcome = VerificationOutcome.NEEDS_REVIEW
+                rationale = (
+                    f"Tier 1 flagged uncertainty (sim={ml_sig.similarity}, "
+                    f"nli={ml_sig.nli_label}:{ml_sig.nli_score}). "
+                    "Escalate to Tier 2 or human review."
+                )
+
+            outputs[rec["idx"]] = (
+                VerificationResult(
+                    claim_id=rec["claim_id"],
+                    run_id=run_id,
+                    tier=VerificationTier.TIER_1,
+                    status=outcome,
+                    verifier_model=None,
+                    nli_label=ml_sig.nli_label,
+                    nli_score=ml_sig.nli_score,
+                    semantic_similarity=sim_signal,
+                    numeric_check_passed=True,
+                    schema_check_passed=rec["schema_ok"],
+                    evidence_anchored=True,
+                    latency_ms=round(per_item_ml_ms, 3),
+                    tokens_used=0,
+                    reason_codes=reasons[:25],
+                    rationale=rationale,
+                ),
+                ml_sig.backend_used,
+            )
+
+        return [item for item in outputs if item is not None]

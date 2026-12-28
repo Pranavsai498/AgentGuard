@@ -26,6 +26,12 @@ class HealthResponse(BaseModel):
     llm_key_configured: bool
     database_configured: bool
     auth_configured: bool
+    ml_enabled: bool = True
+    ml_loaded: bool = False
+    ml_load_error: str | None = None
+    llm_model: str = ""
+    llm_verifier_model: str = ""
+    llm_fallback_configured: bool = False
     timestamp: datetime
 
 
@@ -43,8 +49,15 @@ def build_health_router(settings: Settings, limiter: Limiter) -> APIRouter:
     @health_router.get("/health", response_model=HealthResponse, summary="Service health check")
     @limiter.limit(settings.rate_limit_health)
     async def get_health(request: Request) -> HealthResponse:
-        """Return service status, execution mode, and safety flags without leaking secrets."""
-        del request
+        """Return service status, ML/LLM readiness, and safety flags without leaking secrets."""
+        t1 = getattr(request.app.state, "tier1_verifier", None)
+        ml_obj = getattr(t1, "_ml", None) if t1 is not None else None
+        ml_loaded = bool(getattr(ml_obj, "_available", False)) if ml_obj is not None else False
+        ml_err = getattr(ml_obj, "load_error", None) if ml_obj is not None else None
+        fallback_cfg = bool(
+            settings.llm_verifier_model
+            and settings.llm_verifier_model.strip() != settings.llm_default_model.strip()
+        )
         return HealthResponse(
             status="ok",
             service=settings.app_name,
@@ -56,6 +69,12 @@ def build_health_router(settings: Settings, limiter: Limiter) -> APIRouter:
             llm_key_configured=settings.llm_key_configured,
             database_configured=settings.database_configured,
             auth_configured=settings.auth_configured,
+            ml_enabled=settings.enable_tier1_ml,
+            ml_loaded=ml_loaded,
+            ml_load_error=ml_err,
+            llm_model=settings.llm_default_model,
+            llm_verifier_model=settings.llm_verifier_model,
+            llm_fallback_configured=fallback_cfg,
             timestamp=datetime.now(UTC),
         )
 

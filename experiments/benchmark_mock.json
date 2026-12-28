@@ -3,8 +3,8 @@
   "ml_backend": "hf_cpu_real",
   "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
   "nli_model": "cross-encoder/nli-deberta-v3-small",
-  "ml_load_ms": 23350.05,
-  "timestamp_utc": "2026-12-28T09:50:27.607251+00:00",
+  "ml_load_ms": 12714.78,
+  "timestamp_utc": "2026-12-28T11:58:39.326512+00:00",
   "planned_cases": 32,
   "total_cases": 32,
   "clean_cases": 12,
@@ -14,53 +14,75 @@
   "same_provider_verifier": false,
   "tier1_latency_ms": {
     "samples": 184.0,
-    "min_ms": 91.823,
-    "median_ms": 113.544,
-    "mean_ms": 118.619,
-    "p95_ms": 158.806
+    "min_ms": 0.0,
+    "median_ms": 75.74,
+    "mean_ms": 47.406,
+    "p95_ms": 105.202
   },
   "summary": {
     "unprotected": {
       "catch_rate": 0.0,
+      "catch_rate_completed_only": 0.0,
       "caught": 0,
       "fault_total": 20,
+      "fault_completed": 20,
+      "fault_errored": 0,
       "false_alarm_rate": 0.0,
+      "false_alarm_rate_completed_only": 0.0,
       "false_alarms": 0,
       "clean_total": 12,
+      "clean_completed": 12,
+      "clean_errored": 0,
       "repair_success_rate": 0.0,
+      "repair_success_rate_completed_only": 0.0,
       "repaired": 0,
       "avg_affected_steps": 3.2,
       "total_tokens": 0,
-      "avg_latency_ms": 0.33
+      "avg_latency_ms": 0.27
     },
     "majority_vote_3x": {
       "catch_rate": 0.4,
+      "catch_rate_completed_only": 0.4,
       "caught": 8,
       "fault_total": 20,
+      "fault_completed": 20,
+      "fault_errored": 0,
       "false_alarm_rate": 0.0,
+      "false_alarm_rate_completed_only": 0.0,
       "false_alarms": 0,
       "clean_total": 12,
+      "clean_completed": 12,
+      "clean_errored": 0,
       "repair_success_rate": 0.0,
+      "repair_success_rate_completed_only": 0.0,
       "repaired": 0,
       "avg_affected_steps": 4,
       "total_tokens": 0,
-      "avg_latency_ms": 0.57
+      "avg_latency_ms": 0.42
     },
     "agentguard": {
       "catch_rate": 1.0,
+      "catch_rate_completed_only": 1.0,
       "caught": 20,
       "fault_total": 20,
+      "fault_completed": 20,
+      "fault_errored": 0,
       "false_alarm_rate": 0.0,
+      "false_alarm_rate_completed_only": 0.0,
       "false_alarms": 0,
       "clean_total": 12,
+      "clean_completed": 12,
+      "clean_errored": 0,
       "repair_success_rate": 1.0,
+      "repair_success_rate_completed_only": 1.0,
       "repaired": 20,
       "avg_affected_steps": 1.8,
       "total_tokens": 0,
-      "avg_latency_ms": 778.29
+      "avg_latency_ms": 357.73
     }
   },
   "misses_and_false_alarms": [],
+  "errored_runs": [],
   "cases": [
     {
       "case_id": "clean-revenue",
@@ -72,14 +94,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 1.26
+        "latency_ms": 1.1
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.93
+        "latency_ms": 0.82
       },
       "agentguard": {
         "detected": false,
@@ -87,7 +109,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 747.38,
+        "latency_ms": 349.61,
         "error": null
       }
     },
@@ -101,14 +123,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.3
+        "latency_ms": 0.21
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.63
+        "latency_ms": 0.44
       },
       "agentguard": {
         "detected": false,
@@ -116,7 +138,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 529.44,
+        "latency_ms": 220.59,
         "error": null
       }
     },
@@ -130,14 +152,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.28
+        "latency_ms": 0.22
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.6
+        "latency_ms": 0.45
       },
       "agentguard": {
         "detected": false,
@@ -145,7 +167,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 520.81,
+        "latency_ms": 223.0,
         "error": null
       }
     },
@@ -159,14 +181,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.22
+        "latency_ms": 0.17
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.36
+        "latency_ms": 0.26
       },
       "agentguard": {
         "detected": false,
@@ -174,7 +196,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 581.82,
+        "latency_ms": 232.1,
         "error": null
       }
     },
@@ -188,14 +210,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.29
+        "latency_ms": 0.23
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.58
+        "latency_ms": 0.45
       },
       "agentguard": {
         "detected": false,
@@ -203,7 +225,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 563.5,
+        "latency_ms": 219.34,
         "error": null
       }
     },
@@ -217,14 +239,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.29
+        "latency_ms": 0.22
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.62
+        "latency_ms": 0.42
       },
       "agentguard": {
         "detected": false,
@@ -232,7 +254,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 483.09,
+        "latency_ms": 196.07,
         "error": null
       }
     },
@@ -246,14 +268,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.35
+        "latency_ms": 0.16
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.61
+        "latency_ms": 0.24
       },
       "agentguard": {
         "detected": false,
@@ -261,7 +283,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 538.87,
+        "latency_ms": 228.95,
         "error": null
       }
     },
@@ -275,14 +297,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.3
+        "latency_ms": 0.22
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.57
+        "latency_ms": 0.44
       },
       "agentguard": {
         "detected": false,
@@ -290,7 +312,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 524.93,
+        "latency_ms": 206.0,
         "error": null
       }
     },
@@ -304,14 +326,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.28
+        "latency_ms": 0.17
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.58
+        "latency_ms": 0.25
       },
       "agentguard": {
         "detected": false,
@@ -319,7 +341,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 661.03,
+        "latency_ms": 244.61,
         "error": null
       }
     },
@@ -333,14 +355,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.24
+        "latency_ms": 0.19
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.4
+        "latency_ms": 0.25
       },
       "agentguard": {
         "detected": false,
@@ -348,7 +370,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 652.54,
+        "latency_ms": 237.16,
         "error": null
       }
     },
@@ -362,14 +384,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.28
+        "latency_ms": 0.17
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.57
+        "latency_ms": 0.25
       },
       "agentguard": {
         "detected": false,
@@ -377,7 +399,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 487.96,
+        "latency_ms": 218.15,
         "error": null
       }
     },
@@ -391,14 +413,14 @@
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.28
+        "latency_ms": 0.23
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 0.57
+        "latency_ms": 0.44
       },
       "agentguard": {
         "detected": false,
@@ -406,7 +428,7 @@
         "status": "clean",
         "affected_steps": 0,
         "tokens": 0,
-        "latency_ms": 545.85,
+        "latency_ms": 211.93,
         "error": null
       }
     },
@@ -420,14 +442,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.27
+        "latency_ms": 0.63
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.72
+        "latency_ms": 0.54
       },
       "agentguard": {
         "detected": true,
@@ -435,7 +457,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 882.3,
+        "latency_ms": 417.38,
         "error": null
       }
     },
@@ -449,14 +471,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.31
+        "latency_ms": 0.21
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.65
+        "latency_ms": 0.3
       },
       "agentguard": {
         "detected": true,
@@ -464,7 +486,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 1017.06,
+        "latency_ms": 448.25,
         "error": null
       }
     },
@@ -478,14 +500,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.27
+        "latency_ms": 0.19
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.56
+        "latency_ms": 0.28
       },
       "agentguard": {
         "detected": true,
@@ -493,7 +515,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 890.9,
+        "latency_ms": 440.87,
         "error": null
       }
     },
@@ -507,14 +529,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.22
+        "latency_ms": 0.2
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.34
+        "latency_ms": 0.3
       },
       "agentguard": {
         "detected": true,
@@ -522,7 +544,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 965.96,
+        "latency_ms": 484.04,
         "error": null
       }
     },
@@ -536,14 +558,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.33
+        "latency_ms": 0.2
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.63
+        "latency_ms": 0.27
       },
       "agentguard": {
         "detected": true,
@@ -551,71 +573,13 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 909.79,
+        "latency_ms": 528.79,
         "error": null
       }
     },
     {
       "case_id": "fault-date-2",
       "topology": "mesh",
-      "fault_kind": "wrong_date",
-      "is_fault": true,
-      "unprotected": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 3,
-        "tokens": 0,
-        "latency_ms": 0.32
-      },
-      "majority_vote_3x": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 4,
-        "tokens": 0,
-        "latency_ms": 0.65
-      },
-      "agentguard": {
-        "detected": true,
-        "repaired": true,
-        "status": "fixed_and_verified",
-        "affected_steps": 2,
-        "tokens": 0,
-        "latency_ms": 1011.29,
-        "error": null
-      }
-    },
-    {
-      "case_id": "fault-date-3",
-      "topology": "star",
-      "fault_kind": "wrong_date",
-      "is_fault": true,
-      "unprotected": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 3,
-        "tokens": 0,
-        "latency_ms": 0.37
-      },
-      "majority_vote_3x": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 4,
-        "tokens": 0,
-        "latency_ms": 0.73
-      },
-      "agentguard": {
-        "detected": true,
-        "repaired": true,
-        "status": "fixed_and_verified",
-        "affected_steps": 2,
-        "tokens": 0,
-        "latency_ms": 999.77,
-        "error": null
-      }
-    },
-    {
-      "case_id": "fault-date-4",
-      "topology": "linear",
       "fault_kind": "wrong_date",
       "is_fault": true,
       "unprotected": {
@@ -630,7 +594,7 @@
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.43
+        "latency_ms": 0.5
       },
       "agentguard": {
         "detected": true,
@@ -638,7 +602,65 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 850.89,
+        "latency_ms": 394.58,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-3",
+      "topology": "star",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.19
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.29
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 391.63,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-4",
+      "topology": "linear",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.26
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.77
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 380.15,
         "error": null
       }
     },
@@ -652,14 +674,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.23
+        "latency_ms": 0.19
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.33
+        "latency_ms": 0.26
       },
       "agentguard": {
         "detected": true,
@@ -667,7 +689,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 1227.7,
+        "latency_ms": 467.07,
         "error": null
       }
     },
@@ -681,14 +703,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.29
+        "latency_ms": 0.24
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.6
+        "latency_ms": 0.47
       },
       "agentguard": {
         "detected": true,
@@ -696,7 +718,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 1129.09,
+        "latency_ms": 520.89,
         "error": null
       }
     },
@@ -710,7 +732,7 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.2
+        "latency_ms": 0.19
       },
       "majority_vote_3x": {
         "detected": false,
@@ -725,7 +747,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 1149.36,
+        "latency_ms": 552.7,
         "error": null
       }
     },
@@ -739,14 +761,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.3
+        "latency_ms": 0.26
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.61
+        "latency_ms": 0.52
       },
       "agentguard": {
         "detected": true,
@@ -754,7 +776,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 1133.87,
+        "latency_ms": 587.07,
         "error": null
       }
     },
@@ -768,7 +790,36 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.33
+        "latency_ms": 0.31
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.39
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 464.44,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-contra-2",
+      "topology": "mesh",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.29
       },
       "majority_vote_3x": {
         "detected": false,
@@ -783,36 +834,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 905.09,
-        "error": null
-      }
-    },
-    {
-      "case_id": "fault-contra-2",
-      "topology": "mesh",
-      "fault_kind": "contradiction",
-      "is_fault": true,
-      "unprotected": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 3,
-        "tokens": 0,
-        "latency_ms": 0.47
-      },
-      "majority_vote_3x": {
-        "detected": false,
-        "repaired": false,
-        "affected_steps": 4,
-        "tokens": 0,
-        "latency_ms": 0.65
-      },
-      "agentguard": {
-        "detected": true,
-        "repaired": true,
-        "status": "fixed_and_verified",
-        "affected_steps": 2,
-        "tokens": 0,
-        "latency_ms": 854.19,
+        "latency_ms": 442.29,
         "error": null
       }
     },
@@ -826,14 +848,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.34
+        "latency_ms": 0.2
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.62
+        "latency_ms": 0.29
       },
       "agentguard": {
         "detected": true,
@@ -841,7 +863,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 827.48,
+        "latency_ms": 447.9,
         "error": null
       }
     },
@@ -855,14 +877,14 @@
         "repaired": false,
         "affected_steps": 3,
         "tokens": 0,
-        "latency_ms": 0.52
+        "latency_ms": 0.43
       },
       "majority_vote_3x": {
         "detected": false,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.67
+        "latency_ms": 0.53
       },
       "agentguard": {
         "detected": true,
@@ -870,7 +892,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 2,
         "tokens": 0,
-        "latency_ms": 805.2,
+        "latency_ms": 442.25,
         "error": null
       }
     },
@@ -884,14 +906,14 @@
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.32
+        "latency_ms": 0.25
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.41
+        "latency_ms": 0.52
       },
       "agentguard": {
         "detected": true,
@@ -899,7 +921,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 1,
         "tokens": 0,
-        "latency_ms": 563.8,
+        "latency_ms": 307.77,
         "error": null
       }
     },
@@ -913,14 +935,14 @@
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.21
+        "latency_ms": 0.25
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.41
+        "latency_ms": 0.57
       },
       "agentguard": {
         "detected": true,
@@ -928,7 +950,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 1,
         "tokens": 0,
-        "latency_ms": 541.23,
+        "latency_ms": 316.94,
         "error": null
       }
     },
@@ -942,14 +964,14 @@
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.22
+        "latency_ms": 0.24
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.5
+        "latency_ms": 0.55
       },
       "agentguard": {
         "detected": true,
@@ -957,7 +979,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 1,
         "tokens": 0,
-        "latency_ms": 683.77,
+        "latency_ms": 325.15,
         "error": null
       }
     },
@@ -971,14 +993,14 @@
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.38
+        "latency_ms": 0.24
       },
       "majority_vote_3x": {
         "detected": true,
         "repaired": false,
         "affected_steps": 4,
         "tokens": 0,
-        "latency_ms": 0.91
+        "latency_ms": 0.57
       },
       "agentguard": {
         "detected": true,
@@ -986,7 +1008,7 @@
         "status": "fixed_and_verified",
         "affected_steps": 1,
         "tokens": 0,
-        "latency_ms": 719.42,
+        "latency_ms": 299.78,
         "error": null
       }
     }

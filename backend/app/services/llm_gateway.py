@@ -369,8 +369,8 @@ class LiteLLMGateway:
         *,
         cache: ResponseCache | None = None,
         completion_fn: CompletionFn | None = None,
-        call_timeout_seconds: float = 30.0,
-        backoff_base_seconds: float = 0.6,
+        call_timeout_seconds: float = 20.0,
+        backoff_base_seconds: float = 0.5,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
         self._settings = settings
