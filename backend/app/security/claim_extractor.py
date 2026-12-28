@@ -77,6 +77,7 @@ class ExtractedClaimItem(BaseModel):
     numeric_values: list[float] = Field(default_factory=list, max_length=32)
     entities: list[str] = Field(default_factory=list, max_length=32)
     evidence_ids: list[str] = Field(default_factory=list, max_length=32)
+    upstream_claim_ids: list[str] = Field(default_factory=list, max_length=32)
 
 
 class ExtractedClaimsBatch(BaseModel):

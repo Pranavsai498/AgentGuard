@@ -441,3 +441,99 @@ def test_50_clean_tasks_zero_incidents_and_recovery_agent_refuses(tmp_path: Path
         assert tel["incidents"] == 0
         assert tel["false_positive_rate"] == 0.0
         assert verify_org_audit_chain(db, org_id).valid is True
+
+
+def test_live_customer_run_hands_off_prior_agent_output_as_untrusted_data(tmp_path: Path) -> None:
+    import json
+
+    from pydantic import SecretStr
+
+    from app.models.entities import AgentExecution
+    from app.services.llm_gateway import LiteLLMGateway, ResponseCache
+
+    factory, settings, org_id, user_id = _setup_db(tmp_path)
+    live_settings = settings.model_copy(
+        update={
+            "app_mode": RuntimeMode.LIVE,
+            "local_only_mode": False,
+            "gemini_api_key": SecretStr("fake-unit-test-gemini-key-123456"),
+        }
+    )
+    seen_prompts: list[tuple[str, str]] = []
+
+    def _fake_completion(**kwargs: Any) -> dict[str, Any]:
+        msgs = kwargs["messages"]
+        sys_msg = str(msgs[0]["content"])
+        usr_msg = str(msgs[1]["content"])
+        step_idx = len(seen_prompts)
+        seen_prompts.append((sys_msg, usr_msg))
+        out_text = f"Step {step_idx} verified fact: Quarterly revenue was $12.4 million."
+        return {
+            "choices": [{"message": {"content": json.dumps({"output_text": out_text})}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+        }
+
+    gateway = LiteLLMGateway(live_settings, cache=ResponseCache(), completion_fn=_fake_completion)
+    t1 = Tier1Verifier(ml_models=_CleanMlStub())
+    t2 = Tier2Verifier(gateway=gateway, allow_same_provider=True)
+
+    with factory() as db:
+        ci = CustomerInput(
+            org_id=org_id,
+            created_by=user_id,
+            run_kind="customer",
+            task_text="Summarize Q3 revenue metrics from the earnings note.",
+            protection_level="standard",
+            sources=[
+                {
+                    "source_id": "s1",
+                    "source_type": "user_input",
+                    "label": "Earnings",
+                    "text": "Quarterly revenue was $12.4 million.",
+                }
+            ],
+        )
+        db.add(ci)
+        db.flush()
+        res = execute_customer_run(
+            db=db,
+            org_id=org_id,
+            user_id=user_id,
+            actor_role="customer",
+            customer_input=ci,
+            settings=live_settings,
+            mode=RuntimeMode.LIVE,
+            seed=7,
+            token_budget=12_000,
+            time_limit_seconds=60,
+            tier1_verifier=t1,
+            tier2_verifier=t2,
+            gateway=gateway,
+        )
+        assert len(seen_prompts) == 4
+        # Step 0 receives no upstream agent block.
+        assert "upstream_agent:" not in seen_prompts[0][1]
+        # Steps 1..3 each receive upstream agent outputs wrapped as UNTRUSTED_DATA.
+        assert "<<<UNTRUSTED_DATA" in seen_prompts[1][1]
+        assert "upstream_agent:research" in seen_prompts[1][1]
+        assert "Step 0 verified fact: Quarterly revenue was $12.4 million." in seen_prompts[1][1]
+        assert "upstream_agent:analysis" in seen_prompts[2][1]
+        assert "Step 1 verified fact: Quarterly revenue was $12.4 million." in seen_prompts[2][1]
+        assert "upstream_agent:verification" in seen_prompts[3][1]
+        assert "Step 2 verified fact: Quarterly revenue was $12.4 million." in seen_prompts[3][1]
+
+        steps = (
+            db.execute(
+                select(AgentExecution)
+                .where(AgentExecution.workflow_execution_id == res.execution_id)
+                .order_by(AgentExecution.hop_index.asc())
+            )
+            .scalars()
+            .all()
+        )
+        assert [s.input_summary["received_from_agent"] for s in steps] == [
+            None,
+            "research",
+            "analysis",
+            "verification",
+        ]
