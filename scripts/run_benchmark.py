@@ -486,6 +486,7 @@ def _run_suite(
     records: list[dict[str, Any]] = []
     t1_latencies: list[float] = []
     misses: list[dict[str, Any]] = []
+    errored_runs: list[dict[str, Any]] = []
     stopped_reason: str | None = None
 
     for case in cases:
@@ -670,7 +671,16 @@ def _run_suite(
             break
 
         is_fault = case.fault_kind != "none"
-        if is_fault and not ag_detected:
+        if ag_status == "error":
+            errored_runs.append(
+                {
+                    "case_id": case.case_id,
+                    "is_fault": is_fault,
+                    "fault_kind": case.fault_kind,
+                    "error": ag_error,
+                }
+            )
+        elif is_fault and not ag_detected:
             misses.append(
                 {
                     "case_id": case.case_id,
@@ -680,7 +690,7 @@ def _run_suite(
                     "error": ag_error,
                 }
             )
-        if (not is_fault) and ag_detected:
+        elif (not is_fault) and ag_detected:
             misses.append(
                 {
                     "case_id": case.case_id,
@@ -690,7 +700,7 @@ def _run_suite(
                     "error": ag_error,
                 }
             )
-        if is_fault and ag_detected and not ag_repaired:
+        elif is_fault and ag_detected and not ag_repaired:
             misses.append(
                 {
                     "case_id": case.case_id,
@@ -733,14 +743,25 @@ def _run_suite(
         catch = sum(1 for r in fault_recs if r[system]["detected"])
         fa = sum(1 for r in clean_recs if r[system]["detected"])
         rep = sum(1 for r in fault_recs if r[system]["repaired"])
+        completed_faults = [r for r in fault_recs if r[system].get("status") != "error"]
+        completed_clean = [r for r in clean_recs if r[system].get("status") != "error"]
+        err_faults = len(fault_recs) - len(completed_faults)
+        err_clean = len(clean_recs) - len(completed_clean)
         return {
             "catch_rate": round(catch / max(1, len(fault_recs)), 4),
+            "catch_rate_completed_only": round(catch / max(1, len(completed_faults)), 4),
             "caught": catch,
             "fault_total": len(fault_recs),
+            "fault_completed": len(completed_faults),
+            "fault_errored": err_faults,
             "false_alarm_rate": round(fa / max(1, len(clean_recs)), 4),
+            "false_alarm_rate_completed_only": round(fa / max(1, len(completed_clean)), 4),
             "false_alarms": fa,
             "clean_total": len(clean_recs),
+            "clean_completed": len(completed_clean),
+            "clean_errored": err_clean,
             "repair_success_rate": round(rep / max(1, len(fault_recs)), 4),
+            "repair_success_rate_completed_only": round(rep / max(1, len(completed_faults)), 4),
             "repaired": rep,
             "avg_affected_steps": round(
                 statistics.mean(r[system]["affected_steps"] for r in fault_recs), 2
@@ -786,6 +807,7 @@ def _run_suite(
             "agentguard": _agg("agentguard"),
         },
         "misses_and_false_alarms": misses,
+        "errored_runs": errored_runs,
         "cases": records,
     }
 
@@ -845,12 +867,19 @@ def _render_markdown(mock_res: dict[str, Any] | None, live_res: dict[str, Any] |
             )
         lines.append("")
         misses = res["misses_and_false_alarms"]
-        lines.append(f"### Every Miss, False Alarm & Non-Repaired Case ({len(misses)})")
+        errored = res.get("errored_runs", [])
+        lines.append(f"### Missed Faults, False Alarms & Non-Repaired Cases ({len(misses)})")
         if not misses:
             lines.append("- None.")
         else:
             for m in misses:
                 lines.append(f"- `{m['case_id']}` ({m['kind']}): {json.dumps(m)}")
+        lines.append(f"### Errored Runs (Provider/Timeout, Separated from Misses) ({len(errored)})")
+        if not errored:
+            lines.append("- None.")
+        else:
+            for er in errored:
+                lines.append(f"- `{er['case_id']}` ({er['fault_kind']}): {json.dumps(er)}")
         lines.append("")
     return "\n".join(lines)
 
@@ -865,7 +894,29 @@ def main() -> int:
         action="store_true",
         help="Skip unprotected/3x-maj in LIVE mode to preserve API quota for 30+ AgentGuard cases.",
     )
+    parser.add_argument(
+        "--cases-file",
+        type=str,
+        default="",
+        help="Optional JSON file of external holdout BenchmarkCase entries (no code tuning).",
+    )
     args = parser.parse_args()
+
+    active_cases = BENCHMARK_CASES
+    if args.cases_file:
+        raw_cases = json.loads(Path(args.cases_file).read_text(encoding="utf-8"))
+        active_cases = tuple(
+            BenchmarkCase(
+                case_id=str(rc["case_id"]),
+                task_prompt=str(rc["task_prompt"]),
+                source_text=str(rc["source_text"]),
+                fault_kind=rc["fault_kind"],
+                target_agent=str(rc.get("target_agent", "analysis")),
+                topology=TopologyType(rc.get("topology", "linear")),
+                seed=int(rc.get("seed", 42)),
+            )
+            for rc in raw_cases
+        )
 
     out_dir = REPO_ROOT / "experiments"
     out_dir.mkdir(exist_ok=True)
@@ -882,7 +933,7 @@ def main() -> int:
     if args.mode in {"MOCK", "BOTH"}:
         mock_res = _run_suite(
             mode=RuntimeMode.MOCK,
-            cases=BENCHMARK_CASES,
+            cases=active_cases,
             ml_models=ml_models,
             ml_backend_label=ml_backend_label,
             ml_load_ms=ml_load_ms,
@@ -895,7 +946,7 @@ def main() -> int:
 
     live_res: dict[str, Any] | None = None
     if args.mode in {"LIVE", "BOTH"}:
-        subset = BENCHMARK_CASES[: max(1, min(len(BENCHMARK_CASES), args.live_limit))]
+        subset = active_cases[: max(1, min(len(active_cases), args.live_limit))]
         live_res = _run_suite(
             mode=RuntimeMode.LIVE,
             cases=subset,
