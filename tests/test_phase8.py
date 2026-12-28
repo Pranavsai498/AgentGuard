@@ -14,7 +14,23 @@ from pydantic import SecretStr
 from alembic import command
 from app.core.config import AppEnvironment, RuntimeMode, Settings
 from app.main import create_app
-from app.services.tier1_verifier import Tier1MlModels, Tier1Verifier
+from app.schemas.core import NliLabel
+from app.services.tier1_verifier import MlSignals, Tier1MlModels, Tier1Verifier
+
+
+class _CleanMlStub(Tier1MlModels):
+    def __init__(self) -> None:
+        super().__init__(enabled=False)
+
+    def score(self, *, claim: str, premise: str) -> MlSignals:
+        del claim, premise
+        return MlSignals(
+            similarity=0.92,
+            nli_label=NliLabel.ENTAILMENT,
+            nli_score=0.94,
+            backend_used="hf_cpu",
+        )
+
 
 TEST_JWT_SECRET = "test-only-" + "hs256-signing-secret-key-0123456789abcdef"
 TEST_ISSUER = "https://example-project.supabase.co/auth/v1"
@@ -52,7 +68,7 @@ def _setup_client(tmp_path: Path) -> TestClient:
         gemini_api_key=SecretStr("AIza" + "SyHiddenSecretMustNeverLeak123456"),
     )
     app = create_app(settings)
-    app.state.tier1_verifier = Tier1Verifier(ml_models=Tier1MlModels(enabled=False))
+    app.state.tier1_verifier = Tier1Verifier(ml_models=_CleanMlStub())
     return TestClient(app)
 
 
@@ -90,6 +106,7 @@ def test_split_screen_demo_overview_and_settings_never_leak_secrets(tmp_path: Pa
     assert p_data["left_broke"] is True
     assert p_data["right_detected"] is True
     assert p_data["right_healed"] is True
+    assert p_data["right_status"] == "fixed_and_verified"
     assert "$12.4" in p_data["healed_output"]
     assert p_data["right_preserved_agents"] == ["research"]
     assert len(p_data["frames"]) == 4

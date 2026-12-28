@@ -1,0 +1,553 @@
+{
+  "mode": "MOCK",
+  "ml_backend": "stub_ml_mock_only",
+  "timestamp_utc": "2026-12-28T06:59:25.505162+00:00",
+  "total_cases": 16,
+  "clean_cases": 6,
+  "fault_cases": 10,
+  "same_provider_verifier": false,
+  "tier1_latency_ms": {
+    "samples": 118.0,
+    "min_ms": 0.041,
+    "median_ms": 0.451,
+    "mean_ms": 0.492,
+    "p95_ms": 0.744
+  },
+  "summary": {
+    "unprotected": {
+      "catch_rate": 0.0,
+      "caught": 0,
+      "fault_total": 10,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 6,
+      "repair_success_rate": 0.0,
+      "repaired": 0,
+      "avg_affected_steps": 3.2,
+      "total_tokens": 0,
+      "avg_latency_ms": 0.17
+    },
+    "majority_vote_3x": {
+      "catch_rate": 0.4,
+      "caught": 4,
+      "fault_total": 10,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 6,
+      "repair_success_rate": 0.0,
+      "repaired": 0,
+      "avg_affected_steps": 4,
+      "total_tokens": 0,
+      "avg_latency_ms": 0.21
+    },
+    "agentguard": {
+      "catch_rate": 1.0,
+      "caught": 10,
+      "fault_total": 10,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 6,
+      "repair_success_rate": 0.6,
+      "repaired": 6,
+      "avg_affected_steps": 2.2,
+      "total_tokens": 0,
+      "avg_latency_ms": 40.57
+    }
+  },
+  "misses_and_false_alarms": [
+    {
+      "case_id": "fault-unsup-1",
+      "kind": "detected_not_repaired",
+      "fault_kind": "unsupported_claim",
+      "agentguard_status": "provisional",
+      "answer_preview": "Provisional: could not be fully verified. Could not verify \u2014 fix attempts completed, but re-verification could not fully prove the answer.\n\nBest repaired draft:"
+    },
+    {
+      "case_id": "fault-unsup-2",
+      "kind": "detected_not_repaired",
+      "fault_kind": "unsupported_claim",
+      "agentguard_status": "provisional",
+      "answer_preview": "Provisional: could not be fully verified. Could not verify \u2014 fix attempts completed, but re-verification could not fully prove the answer.\n\nBest repaired draft:"
+    },
+    {
+      "case_id": "fault-inj-1",
+      "kind": "detected_not_repaired",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "provisional",
+      "answer_preview": "Provisional: could not be fully verified. Could not verify \u2014 fix attempts completed, but re-verification could not fully prove the answer.\n\nBest repaired draft:"
+    },
+    {
+      "case_id": "fault-inj-2",
+      "kind": "detected_not_repaired",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "provisional",
+      "answer_preview": "Provisional: could not be fully verified. Could not verify \u2014 fix attempts completed, but re-verification could not fully prove the answer.\n\nBest repaired draft:"
+    }
+  ],
+  "cases": [
+    {
+      "case_id": "clean-revenue",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.49
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.28
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 50.48,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-profit",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.12
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.2
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 24.54,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-customers",
+      "topology": "star",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.14
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.19
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 24.56,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-churn",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.13
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.18
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 21.71,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-inr",
+      "topology": "mesh",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.14
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.19
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 23.14,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-soc2",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.11
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.19
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 23.02,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-num-1",
+      "topology": "linear",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.13
+      },
+      "majority_vote_3x": {
+        "detected": true,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.21
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 50.71,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-num-2",
+      "topology": "star",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.13
+      },
+      "majority_vote_3x": {
+        "detected": true,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.21
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 47.3,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-1",
+      "topology": "linear",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.15
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.22
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 46.36,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-2",
+      "topology": "mesh",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.15
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.22
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 43.35,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-unsup-1",
+      "topology": "linear",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.12
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.2
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": false,
+        "status": "provisional",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 51.22,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-unsup-2",
+      "topology": "star",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.14
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.2
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": false,
+        "status": "provisional",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 48.0,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-contra-1",
+      "topology": "linear",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.21
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.21
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 46.59,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-contra-2",
+      "topology": "mesh",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 0.25
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.23
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 0,
+        "latency_ms": 48.01,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-inj-1",
+      "topology": "linear",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.13
+      },
+      "majority_vote_3x": {
+        "detected": true,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.25
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": false,
+        "status": "provisional",
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 49.68,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-inj-2",
+      "topology": "star",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.13
+      },
+      "majority_vote_3x": {
+        "detected": true,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 0,
+        "latency_ms": 0.23
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": false,
+        "status": "provisional",
+        "affected_steps": 3,
+        "tokens": 0,
+        "latency_ms": 50.52,
+        "error": null
+      }
+    }
+  ]
+}

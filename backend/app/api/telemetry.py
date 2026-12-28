@@ -5,33 +5,46 @@ from __future__ import annotations
 import hashlib
 import time
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.config import RuntimeMode, Settings
-from app.database.session import get_db
+from app.core.config import AppEnvironment, RuntimeMode, Settings
+from app.database.base import Base
+from app.database.session import build_engine, build_session_factory, get_db
 from app.models.entities import (
     Agent,
     AgentExecution,
     AuditLog,
     Claim,
+    CustomerInput,
     EvidenceRecord,
+    IncidentReport,
+    Organization,
+    OrganizationMember,
     RecoveryOperation,
+    UserProfile,
     VerificationResultRecord,
     Workflow,
     WorkflowExecution,
 )
-from app.schemas.core import AuditEventType, TopologyType, VerificationOutcome
+from app.schemas.core import AuditEventType, TopologyType
 from app.security.auth import OrgPrincipal, OrgRole, require_org_role
-from app.security.claim_extractor import extract_claims_rule_based
 from app.services.audit import append_audit_log
-from app.services.llm_gateway import LiteLLMGateway, RunBudgetTracker
-from app.services.mistake_detector import find_best_grounding_snippet
+from app.services.customer_runner import execute_customer_run
+from app.services.execution_events import ExecutionBroker
+from app.services.lab_fault_injector import (
+    LabFaultKind,
+    build_lab_fault_hook,
+    inject_source_fault,
+    run_unprotected_lab_pipeline,
+)
+from app.services.llm_gateway import LiteLLMGateway
+from app.services.planner_router import PlannedAgentStep, RunPlanSchema
 from app.services.provenance_dag import compute_node_trust_score
 from app.services.tier1_verifier import Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
@@ -40,11 +53,16 @@ router = APIRouter(tags=["telemetry"])
 
 
 class SplitScreenDemoRequest(BaseModel):
-    """Real source-verification and self-healing comparison (zero fault injection)."""
+    """Real unprotected vs AgentGuard pipeline comparison (fault injection is Lab-only)."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     topology: TopologyType = TopologyType.LINEAR
+    task_prompt: str = Field(
+        default="Report the exact figures, dates, and trends from the source document.",
+        min_length=5,
+        max_length=2000,
+    )
     source_text: str = Field(
         default="Quarterly revenue reached $12.4 million with 142 enterprise customers.",
         min_length=5,
@@ -55,12 +73,14 @@ class SplitScreenDemoRequest(BaseModel):
         min_length=5,
         max_length=4000,
     )
+    fault_kind: LabFaultKind = "none"
+    target_agent: Literal["research", "analysis", "verification", "report"] = "analysis"
     seed: int = Field(default=42, ge=0, le=2_147_483_647)
     mode: RuntimeMode = RuntimeMode.MOCK
 
 
 class SplitScreenFrame(BaseModel):
-    """One animated timeline frame comparing Unprotected vs AgentGuard verification."""
+    """One timeline frame comparing real Unprotected vs AgentGuard pipeline runs."""
 
     step_index: int
     title: str
@@ -70,21 +90,28 @@ class SplitScreenFrame(BaseModel):
 
 
 class SplitScreenDemoResponse(BaseModel):
-    """Real-source check and re-healing comparison payload."""
+    """Real unprotected vs AgentGuard comparison payload."""
 
     mode: str
     topology: str
     source_text: str
     agent_draft: str
     healed_output: str
+    left_output: str = ""
+    left_tokens_used: int = 0
+    right_tokens_used: int = 0
     left_broke: bool
     left_affected_agents: list[str]
     left_latency_ms: float
     right_detected: bool
     right_healed: bool
+    right_status: str = "clean"
     right_preserved_agents: list[str]
     right_rerun_agents: list[str]
     right_latency_ms: float
+    fault_kind: str = "none"
+    target_agent: str = "analysis"
+    simulated_fault_label: str | None = None
     frames: list[SplitScreenFrame]
 
 
@@ -121,7 +148,6 @@ def _run_split_screen(
     tier2: Tier2Verifier,
     req: SplitScreenDemoRequest,
 ) -> SplitScreenDemoResponse:
-    del gateway
     if req.mode == RuntimeMode.LIVE and settings.local_only_mode:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -133,235 +159,258 @@ def _run_split_screen(
             detail="GLOBAL_KILL_SWITCH is active.",
         )
 
-    # LEFT: Unprotected delivers the raw agent draft with zero verification pass.
-    left_ms = 0.0
-
-    # RIGHT: AgentGuard scans full draft and verifies ALL extracted claims against source_text.
-    t_right = time.perf_counter()
-    ev_map = {"src-1": req.source_text}
-    extracted = extract_claims_rule_based(
-        payload={"summary": req.agent_draft},
-        default_evidence_ids=["src-1"],
+    custom_draft = (
+        req.agent_draft.strip()
+        if req.fault_kind == "none" and req.agent_draft.strip() != req.source_text.strip()
+        else None
     )
-    claims_to_check = extracted.claims or []
-    is_live = req.mode == RuntimeMode.LIVE
-    mismatch = False
-    reason = "All extracted claims matched your source document."
-    flagged_statement = req.agent_draft
-    t2_tokens = 0
+    effective_source, injected_source = inject_source_fault(
+        req.source_text, req.fault_kind, seed=req.seed
+    )
 
-    if not claims_to_check:
-        t1_res, _backend = tier1.verify_claim(
-            run_id=f"verify-{req.seed}",
-            claim_id="verify-c1",
-            statement=req.agent_draft,
-            numeric_values=[],
-            evidence_ids=["src-1"],
-            evidence_map=ev_map,
-        )
-        if t1_res.status != VerificationOutcome.VERIFIED:
-            mismatch = True
-            reason = t1_res.rationale
-    else:
-        for idx, claim_item in enumerate(claims_to_check):
-            cid = f"verify-c{idx + 1}"
-            t1_res, _backend = tier1.verify_claim(
-                run_id=f"verify-{req.seed}",
-                claim_id=cid,
-                statement=claim_item.statement,
-                numeric_values=list(claim_item.numeric_values),
-                evidence_ids=["src-1"],
-                evidence_map=ev_map,
+    # LEFT: real 4-agent pipeline with ZERO AgentGuard checks or repair.
+    left_out = run_unprotected_lab_pipeline(
+        task_prompt=req.task_prompt,
+        source_text=req.source_text,
+        topology=req.topology,
+        mode=req.mode,
+        seed=req.seed,
+        fault_kind=req.fault_kind,
+        target_agent=req.target_agent,
+        settings=settings,
+        gateway=gateway if req.mode == RuntimeMode.LIVE else None,
+        custom_draft_override=custom_draft,
+    )
+
+    # RIGHT: real AgentGuard pipeline (handoffs + Claim Map + Tier 1/2 + Fix Ladder + real rerun)
+    # executed inside an isolated ephemeral SQLite DB so customer tables are never touched.
+    lab_settings = settings.model_copy(
+        update={
+            "app_env": AppEnvironment.TEST,
+            "database_url": SecretStr("sqlite:///:memory:"),
+        }
+    )
+    mem_engine = build_engine(lab_settings)
+    if mem_engine is None:
+        raise RuntimeError("Could not initialize isolated Lab demo database.")
+    Base.metadata.create_all(mem_engine)
+    mem_factory = build_session_factory(mem_engine)
+    if mem_factory is None:
+        raise RuntimeError("Could not initialize isolated Lab demo session factory.")
+    broker = ExecutionBroker()
+    plan = RunPlanSchema(
+        complexity="standard",
+        topology=req.topology,
+        restated_request=" ".join(req.task_prompt.split())[:1800],
+        requested_output="summary",
+        max_hops=8,
+        agents=[
+            PlannedAgentStep(
+                agent_role="research",
+                step_order=0,
+                instruction="Extract exact facts, dates, and numbers from sources.",
+                uses_sources=True,
+            ),
+            PlannedAgentStep(
+                agent_role="analysis",
+                step_order=1,
+                instruction="Analyze upstream facts without changing figures or dates.",
+                uses_sources=True,
+            ),
+            PlannedAgentStep(
+                agent_role="verification",
+                step_order=2,
+                instruction="Verify upstream claims directly against source evidence.",
+                uses_sources=True,
+            ),
+            PlannedAgentStep(
+                agent_role="report",
+                step_order=3,
+                instruction="Write the final report strictly from verified upstream outputs.",
+                uses_sources=True,
+            ),
+        ],
+        planner_model="lab-fixed-4-agent-plan",
+        tokens_used=0,
+    )
+    hook = build_lab_fault_hook(
+        fault_kind=req.fault_kind,
+        target_agent=req.target_agent,
+        seed=req.seed,
+        custom_draft_override=custom_draft,
+    )
+    t_right = time.perf_counter()
+    try:
+        with mem_factory() as mem_db:
+            user = UserProfile(id="lab-sim-user", email="lab@local", display_name="Lab Runner")
+            org = Organization(id="lab-sim-org", name="Lab Sim", slug="lab-sim", plan="lab")
+            mem_db.add_all([user, org])
+            mem_db.flush()
+            mem_db.add(OrganizationMember(org_id=org.id, user_id=user.id, role="admin"))
+            ci = CustomerInput(
+                org_id=org.id,
+                created_by=user.id,
+                run_kind="test",
+                task_text=req.task_prompt,
+                protection_level="strict",
+                sources=[
+                    {
+                        "source_id": "src-1",
+                        "source_type": "user_input",
+                        "label": "Lab Source",
+                        "text": effective_source,
+                    }
+                ],
             )
-            if t1_res.status == VerificationOutcome.VERIFIED:
-                continue
-            if t1_res.status in {
-                VerificationOutcome.REJECTED,
-                VerificationOutcome.INSUFFICIENT_EVIDENCE,
-            }:
-                mismatch = True
-                flagged_statement = claim_item.statement
-                reason = t1_res.rationale
-                break
-            try:
-                t2_out = tier2.verify_flagged_claim(
-                    run_id=f"verify-{req.seed}",
-                    claim_id=cid,
-                    statement=claim_item.statement,
-                    numeric_values=list(claim_item.numeric_values),
-                    evidence_ids=["src-1"],
-                    evidence_map=ev_map,
-                    producer_model=(
-                        settings.llm_default_model if is_live else "mock/deterministic-v1"
-                    ),
-                    verifier_model=(
-                        settings.llm_verifier_model
-                        if is_live
-                        else "mock/independent-evidence-verifier-v1"
-                    ),
-                    mode=req.mode,
-                    seed=req.seed,
-                    budget=(
-                        RunBudgetTracker(token_budget=2000, time_limit_seconds=30.0)
-                        if is_live
-                        else None
-                    ),
+            mem_db.add(ci)
+            mem_db.flush()
+            right_summary = execute_customer_run(
+                db=mem_db,
+                org_id=org.id,
+                user_id=user.id,
+                actor_role="admin",
+                customer_input=ci,
+                settings=settings,
+                mode=req.mode,
+                seed=req.seed,
+                token_budget=8_000,
+                time_limit_seconds=60,
+                tier1_verifier=tier1,
+                tier2_verifier=tier2,
+                gateway=gateway if req.mode == RuntimeMode.LIVE else None,
+                broker=broker,
+                run_kind="test",
+                extra_evidence_hook=hook,
+                plan_override=plan,
+            )
+            inc = (
+                mem_db.get(IncidentReport, right_summary.incident_id)
+                if right_summary.incident_id
+                else None
+            )
+            right_preserved = (
+                list(inc.preserved_steps)
+                if inc is not None
+                else [
+                    "research",
+                    "analysis",
+                    "verification",
+                    "report",
+                ]
+            )
+            events, _done = broker.read_since(right_summary.execution_id, 0)
+            right_rerun = [
+                str(e.data.get("agent_role", ""))
+                for e in events
+                if e.event_type == "rerun_step" and e.data.get("agent_role")
+            ]
+            inj_detected = any(e.event_type == "injection_flagged" for e in events)
+            right_reason = (
+                inc.detection_evidence
+                if inc is not None
+                else (
+                    "Hidden prompt-injection pattern isolated as untrusted data."
+                    if inj_detected
+                    else "All extracted claims matched your source document."
                 )
-            except Exception as exc:
-                from app.services.tier2_verifier import IndependentVerifierError
+            )
+            root_agent = inc.root_cause_agent if inc is not None else req.target_agent
+    finally:
+        mem_engine.dispose()
 
-                if isinstance(exc, IndependentVerifierError):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
-                    ) from exc
-                raise
-            t2_tokens += t2_out.result.tokens_used
-            if t2_out.result.status != VerificationOutcome.VERIFIED:
-                mismatch = True
-                flagged_statement = claim_item.statement
-                reason = t2_out.result.rationale
-                break
-    statement = flagged_statement
-
-    healed_output = req.agent_draft
-    grounded_fix = False
-    if mismatch:
-        match = find_best_grounding_snippet(
-            claim_text=statement,
-            sources=[("src-1", req.source_text)],
-        )
-        if match is not None:
-            _sid, snippet = match
-            healed_output = snippet
-            grounded_fix = True
-        else:
-            healed_output = f"The provided sources do not state: {statement[:220]}."
     right_ms = round((time.perf_counter() - t_right) * 1000.0, 2)
+    right_detected = bool(right_summary.incident_id) or injected_source
+    right_healed = right_summary.protection_status == "fixed_and_verified"
+    left_broke = bool(left_out.propagated_roles) or (custom_draft is not None and right_detected)
+    left_affected: list[str] = (
+        list(left_out.propagated_roles)
+        if left_out.propagated_roles
+        else ([req.target_agent, "verification", "report"] if left_broke else [])
+    )
+    simulated_label = "LAB / SIMULATED MISTAKE" if req.fault_kind != "none" else None
 
-    if mismatch:
+    if right_detected:
+        all_roles = ["research", "analysis", "verification", "report"]
+        tainted_left = {r: ("tainted" if r in left_affected else "clean") for r in all_roles}
+        right_mid: dict[str, str] = {}
+        right_final: dict[str, str] = {}
+        for r in all_roles:
+            if r in right_preserved:
+                right_mid[r] = "clean"
+                right_final[r] = "clean"
+            elif r == root_agent or r in right_rerun:
+                right_mid[r] = "quarantined"
+                right_final[r] = "healed" if right_healed else "quarantined"
+            else:
+                right_mid[r] = "clean"
+                right_final[r] = "healed" if right_healed else "quarantined"
+
         frames = [
             SplitScreenFrame(
                 step_index=0,
-                title="Reading Source & Draft",
-                description="Research reads your source document; Analysis produces a draft.",
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "clean",
-                    "verification": "clean",
-                    "report": "clean",
-                },
-                right_nodes={
-                    "research": "clean",
-                    "analysis": "clean",
-                    "verification": "clean",
-                    "report": "clean",
-                },
+                title="Real Pipeline Started",
+                description=(
+                    f"Both sides run the same 4-agent {req.topology.value} pipeline on your input."
+                ),
+                left_nodes={r: "clean" for r in all_roles},
+                right_nodes={r: "clean" for r in all_roles},
             ),
             SplitScreenFrame(
                 step_index=1,
-                title="Real Mistake Detected",
-                description=f"AgentGuard caught a real discrepancy: {reason[:160]}",
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "tainted",
-                    "verification": "clean",
-                    "report": "clean",
-                },
-                right_nodes={
-                    "research": "clean",
-                    "analysis": "quarantined",
-                    "verification": "clean",
-                    "report": "clean",
-                },
+                title="Mistake Caught on Protected Side",
+                description=(
+                    f"AgentGuard detected a real issue in {root_agent}: {right_reason[:150]}"
+                ),
+                left_nodes={r: ("tainted" if r == root_agent else "clean") for r in all_roles},
+                right_nodes={r: ("quarantined" if r == root_agent else "clean") for r in all_roles},
             ),
             SplitScreenFrame(
                 step_index=2,
                 title=(
-                    "Unchecked Spread vs Re-Grounding"
-                    if grounded_fix
-                    else "Unchecked Spread vs Honest Softening"
+                    "Unchecked Spread vs Targeted Re-Run"
+                    if right_rerun
+                    else "Unchecked Spread vs Honest Containment"
                 ),
                 description=(
-                    "Left: mistake flows unchecked to Report. "
-                    "Right: Research preserved; AgentGuard re-grounds from exact source snippet."
-                    if grounded_fix
-                    else "Left: unsupported claim flows unchecked. "
-                    "Right: no backing snippet found, so the statement is softened honestly."
+                    f"Left: mistake spread through {', '.join(left_affected)}. "
+                    f"Right: preserved {', '.join(right_preserved) or 'none'} and re-executed "
+                    f"{', '.join(right_rerun) or 'none'}."
                 ),
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "tainted",
-                    "verification": "tainted",
-                    "report": "tainted",
-                },
-                right_nodes={
-                    "research": "clean",
-                    "analysis": "healed" if grounded_fix else "quarantined",
-                    "verification": "healed" if grounded_fix else "quarantined",
-                    "report": "clean",
-                },
+                left_nodes=tainted_left,
+                right_nodes=right_mid,
             ),
             SplitScreenFrame(
                 step_index=3,
                 title=(
-                    "Final Outcome: Healed & Verified"
-                    if grounded_fix
-                    else "Final Outcome: Softened (Needs Evidence)"
+                    "Final Outcome: Fixed & Re-Verified"
+                    if right_healed
+                    else "Final Outcome: Provisional (Human Review)"
                 ),
                 description=(
-                    "Right re-verified output matches source (Research untouched)."
-                    if grounded_fix
-                    else "No matching source snippet existed; AgentGuard avoided inventing facts."
+                    "Right repaired from exact source evidence and re-verified downstream outputs."
+                    if right_healed
+                    else "AgentGuard could not safely prove a single fix and escalated honestly."
                 ),
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "tainted",
-                    "verification": "tainted",
-                    "report": "tainted",
-                },
-                right_nodes={
-                    "research": "clean",
-                    "analysis": "healed" if grounded_fix else "quarantined",
-                    "verification": "healed" if grounded_fix else "quarantined",
-                    "report": "healed" if grounded_fix else "quarantined",
-                },
+                left_nodes=tainted_left,
+                right_nodes=right_final,
             ),
         ]
     else:
+        all_roles = ["research", "analysis", "verification", "report"]
         frames = [
             SplitScreenFrame(
                 step_index=0,
-                title="Reading Source & Draft",
-                description="Research reads your source document; Analysis produces a draft.",
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "clean",
-                    "verification": "clean",
-                    "report": "clean",
-                },
-                right_nodes={
-                    "research": "clean",
-                    "analysis": "clean",
-                    "verification": "clean",
-                    "report": "clean",
-                },
+                title="Real Pipeline Started",
+                description="Both sides executed the full 4-agent pipeline on identical inputs.",
+                left_nodes={r: "clean" for r in all_roles},
+                right_nodes={r: "clean" for r in all_roles},
             ),
             SplitScreenFrame(
                 step_index=1,
                 title="No Problems Found",
                 description="Checked claims against your source document: all verified calmly.",
-                left_nodes={
-                    "research": "clean",
-                    "analysis": "clean",
-                    "verification": "clean",
-                    "report": "clean",
-                },
-                right_nodes={
-                    "research": "healed",
-                    "analysis": "healed",
-                    "verification": "healed",
-                    "report": "healed",
-                },
+                left_nodes={r: "clean" for r in all_roles},
+                right_nodes={r: "healed" for r in all_roles},
             ),
         ]
 
@@ -369,16 +418,23 @@ def _run_split_screen(
         mode=req.mode.value,
         topology=req.topology.value,
         source_text=req.source_text,
-        agent_draft=req.agent_draft,
-        healed_output=healed_output,
-        left_broke=mismatch,
-        left_affected_agents=["analysis", "verification", "report"] if mismatch else [],
-        left_latency_ms=left_ms,
-        right_detected=mismatch,
-        right_healed=grounded_fix,
-        right_preserved_agents=["research"] if mismatch else ["research", "analysis", "report"],
-        right_rerun_agents=["analysis", "verification", "report"] if mismatch else [],
+        agent_draft=left_out.final_answer if req.fault_kind != "none" else req.agent_draft,
+        healed_output=right_summary.answer_text,
+        left_output=left_out.final_answer,
+        left_tokens_used=left_out.tokens_used,
+        right_tokens_used=right_summary.tokens_used,
+        left_broke=left_broke,
+        left_affected_agents=left_affected,
+        left_latency_ms=left_out.latency_ms,
+        right_detected=right_detected,
+        right_healed=right_healed,
+        right_status=right_summary.protection_status,
+        right_preserved_agents=right_preserved,
+        right_rerun_agents=right_rerun,
         right_latency_ms=right_ms,
+        fault_kind=req.fault_kind,
+        target_agent=req.target_agent,
+        simulated_fault_label=simulated_label,
         frames=frames,
     )
 
@@ -386,7 +442,7 @@ def _run_split_screen(
 @router.post(
     "/demo/split-screen-preview",
     response_model=SplitScreenDemoResponse,
-    summary="Stateless MOCK-only split-screen live demo (no DB or tenant data accessed)",
+    summary="Stateless MOCK-only split-screen live demo (no fault injection allowed)",
 )
 def split_screen_preview(
     request: Request,
@@ -397,6 +453,11 @@ def split_screen_preview(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Unauthenticated preview supports MOCK mode only. Sign in for LIVE runs.",
+        )
+    if body.fault_kind != "none":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seeded fault injection is restricted to authenticated Admin/Analyst Lab runs.",
         )
     settings: Settings = request.app.state.settings
     gateway: LiteLLMGateway = request.app.state.llm_gateway
