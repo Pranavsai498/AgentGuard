@@ -9,7 +9,7 @@ import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import networkx as nx
@@ -729,14 +729,20 @@ def _execute_customer_run_inner(
         else None
     )
     if existing_plan_row is not None:
+        if existing_plan_row.complexity == "simple":
+            plan_complexity: Literal["simple", "standard", "complex"] = "simple"
+        elif existing_plan_row.complexity == "complex":
+            plan_complexity = "complex"
+        else:
+            plan_complexity = "standard"
         plan = RunPlanSchema(
-            complexity=existing_plan_row.complexity,
+            complexity=plan_complexity,
             topology=TopologyType(existing_plan_row.topology),
             restated_request=existing_plan_row.restated_request,
             requested_output=existing_plan_row.requested_output,
             max_hops=execution.max_hops,
             agents=[PlannedAgentStep.model_validate(a) for a in (existing_plan_row.agents or [])],
-            planner_model=existing_plan_row.planner_model,
+            planner_model=existing_plan_row.planner_model or "resumed-plan",
             tokens_used=0,
         )
         run_plan_row = existing_plan_row
@@ -898,7 +904,8 @@ def _execute_customer_run_inner(
         flagged_count = len(saved_claims) - verified_count
         claims_by_step: dict[str, list[tuple[str, str]]] = {}
         for c in saved_claims:
-            claims_by_step.setdefault(c.agent_execution_id, []).append((c.id, c.statement))
+            if c.agent_execution_id is not None:
+                claims_by_step.setdefault(c.agent_execution_id, []).append((c.id, c.statement))
         for st_row in saved_steps:
             st_txt = str((st_row.output_summary or {}).get("text") or "")
             m_used = str((st_row.input_summary or {}).get("model_used") or "")
