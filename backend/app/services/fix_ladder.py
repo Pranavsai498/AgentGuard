@@ -8,8 +8,9 @@ softened or removed — never guessed.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 import networkx as nx
 from sqlalchemy import select
@@ -40,6 +41,32 @@ from app.services.tier1_verifier import Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
 
 MAX_LADDER_ATTEMPTS = 7
+
+
+@dataclass(frozen=True)
+class DownstreamRerunResult:
+    """Real execution result returned when a descendant agent is genuinely re-run."""
+
+    output_text: str
+    updated_claim_ids: list[str]
+    verified_claim_ids: list[str]
+    tokens_used: int
+    latency_ms: float
+    all_verified: bool
+
+
+class DownstreamRerunFn(Protocol):
+    """Callback that genuinely re-executes one descendant agent after upstream repair."""
+
+    def __call__(
+        self,
+        *,
+        agent_role: str,
+        repaired_claim_id: str,
+        repaired_statement: str,
+        repaired_upstream_text: str,
+        descendant_claim_ids: list[str],
+    ) -> DownstreamRerunResult: ...
 
 
 @dataclass(frozen=True)
@@ -180,6 +207,8 @@ def run_fix_ladder(
     force_reverification_fail: bool = False,
     broker: ExecutionBroker | None = None,
     source_id_to_ev_id: dict[str, str] | None = None,
+    rerun_agent_fn: DownstreamRerunFn | None = None,
+    on_original_claim_saved: Callable[[str, str], None] | None = None,
 ) -> FixLadderOutcome:
     """Climb the bounded 7-step Fix Ladder ONLY when concrete findings exist."""
     agent = RecoveryAgent()
@@ -273,6 +302,9 @@ def run_fix_ladder(
     grounded_snippet: str | None = None
     grounded_source_id: str | None = None
     tier2_billing_hit = False
+    rerun_executed_roles: list[str] = []
+    rerun_verified_claim_ids: set[str] = set()
+    any_rerun_failed = False
 
     def _within_budget() -> bool:
         try:
@@ -451,13 +483,24 @@ def run_fix_ladder(
             )
         )
 
-    # Step 3: Repair claim & surgically rerun ONLY affected downstream steps
+    # Step 3: Repair root claim & genuinely rerun ONLY descendant agents in topological order
     if not verified_after_fix and not has_conflict and _within_budget():
         t0 = time.perf_counter()
+        step3_tokens = 0
         if target_claim is not None and primary.kind not in {
             "input_misunderstanding",
             "plan_misalignment",
         }:
+            prior_meta = dict(execution.run_metadata or {})
+            orig_claims = dict(prior_meta.get("original_claims") or {})
+            if target_claim.id not in orig_claims:
+                orig_claims[target_claim.id] = target_claim.statement
+            if on_original_claim_saved is not None:
+                on_original_claim_saved(target_claim.id, target_claim.statement)
+            prior_meta["original_claims"] = orig_claims
+            prior_meta.setdefault("original_answer", before_text[:6000])
+            execution.run_metadata = prior_meta
+
             target_claim.statement = repaired_statement
             if grounded_snippet is not None:
                 from app.security.claim_extractor import extract_numbers
@@ -477,20 +520,71 @@ def run_fix_ladder(
                     repaired_ev_ids = [mapped_eid]
                     target_claim.evidence_ids = repaired_ev_ids
             db.flush()
-        note = (
-            f"Patched root claim and marked {len(affected_roles)} affected step(s) "
-            f"in topological order; preserved {len(preserved_roles)} unaffected step(s) "
-            "(no separate agent LLM call ran in this step)."
-        )
-        for rerun_role in affected_roles:
-            _emit(
-                "rerun_step",
-                {
-                    "agent_role": rerun_role,
-                    "affected_agents": affected_roles,
-                    "preserved_agents": preserved_roles,
-                },
+
+        downstream_roles = [r for r in affected_roles if r != primary.origin_agent]
+        if (
+            rerun_agent_fn is not None
+            and trigger_claim_id is not None
+            and downstream_roles
+            and primary.kind not in {"input_misunderstanding", "plan_misalignment"}
+        ):
+            latest_upstream_text = repaired_statement
+            for rerun_role in downstream_roles:
+                if not _within_budget():
+                    any_rerun_failed = True
+                    break
+                role_claim_ids = [
+                    cid
+                    for cid in affected_claim_ids
+                    if cid != trigger_claim_id
+                    and cid in dag
+                    and str(dag.nodes[cid].get("origin_agent", "")) == rerun_role
+                ]
+                rerun_res = rerun_agent_fn(
+                    agent_role=rerun_role,
+                    repaired_claim_id=trigger_claim_id,
+                    repaired_statement=repaired_statement,
+                    repaired_upstream_text=latest_upstream_text,
+                    descendant_claim_ids=role_claim_ids,
+                )
+                rerun_executed_roles.append(rerun_role)
+                step3_tokens += rerun_res.tokens_used
+                total_tokens += rerun_res.tokens_used
+                rerun_verified_claim_ids.update(rerun_res.verified_claim_ids)
+                if not rerun_res.all_verified:
+                    any_rerun_failed = True
+                if rerun_res.output_text.strip():
+                    latest_upstream_text = rerun_res.output_text.strip()
+                    repaired_text = latest_upstream_text
+                # Emit rerun_step ONLY after the agent genuinely executed.
+                _emit(
+                    "rerun_step",
+                    {
+                        "agent_role": rerun_role,
+                        "affected_agents": affected_roles,
+                        "preserved_agents": preserved_roles,
+                        "tokens_used": rerun_res.tokens_used,
+                        "latency_ms": rerun_res.latency_ms,
+                    },
+                )
+            note = (
+                f"Patched root claim and genuinely re-executed {len(rerun_executed_roles)} "
+                f"descendant agent(s) ({', '.join(rerun_executed_roles)}) in topological order; "
+                f"preserved {len(preserved_roles)} unaffected step(s)."
             )
+            step3_status = "applied" if not any_rerun_failed else "partial"
+        else:
+            note = (
+                f"Patched root claim; no descendant agents required re-execution "
+                f"(preserved {len(preserved_roles)} unaffected step(s))."
+                if not downstream_roles
+                else (
+                    f"Patched root claim; {len(downstream_roles)} descendant step(s) queued "
+                    "without re-execution callback (no separate agent call ran)."
+                )
+            )
+            step3_status = "applied"
+
         step3_entry = _record_step(
             db=db,
             org_id=org_id,
@@ -500,13 +594,13 @@ def run_fix_ladder(
             trigger_claim_id=trigger_claim_id,
             step_num=3,
             action_type="repair_and_rerun",
-            status="applied",
+            status=step3_status,
             affected_nodes=affected_roles,
             preserved_nodes=preserved_roles,
-            rerun_order=affected_roles,
+            rerun_order=rerun_executed_roles or affected_roles,
             detail_note=note,
             latency_ms=(time.perf_counter() - t0) * 1000.0,
-            tokens_used=0,
+            tokens_used=step3_tokens,
         )
         timeline.append(step3_entry)
         _emit(
@@ -514,7 +608,7 @@ def run_fix_ladder(
             {
                 "step": 3,
                 "action_type": "repair_and_rerun",
-                "status": "applied",
+                "status": step3_status,
                 "agent_role": affected_roles[0],
                 "note": note[:220],
             },
@@ -673,8 +767,21 @@ def run_fix_ladder(
             total_tokens += step6_tokens
             t1_ok = t1_res.status == VerificationOutcome.VERIFIED
             t2_ok = t2_res_out.result.status == VerificationOutcome.VERIFIED
+            # Re-evaluate unresolved high-severity findings after real descendant reruns.
+            remaining_unresolved = any(
+                f is not primary
+                and f.severity == "high"
+                and not (f.kind == "contradiction" and f.origin_agent != "source_cross_check")
+                and f.claim_id != trigger_claim_id
+                and f.claim_id not in rerun_verified_claim_ids
+                for f in findings
+            )
             verified_after_fix = (
-                t1_ok and t2_ok and not force_reverification_fail and not other_unresolved
+                t1_ok
+                and t2_ok
+                and not any_rerun_failed
+                and not force_reverification_fail
+                and not remaining_unresolved
             )
             if target_claim is not None:
                 target_claim.verification_status = (
@@ -731,7 +838,8 @@ def run_fix_ladder(
         t0 = time.perf_counter()
         final_status = "provisional"
         reason = conflicts_note or (
-            "Fix attempts completed, but re-verification could not fully prove the answer."
+            "Could not verify — fix attempts completed, but re-verification could not fully "
+            "prove the answer."
         )
         repaired_text = (
             f"Provisional: could not be fully verified. {reason}\n\n"
