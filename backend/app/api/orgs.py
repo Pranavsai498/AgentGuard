@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import AppEnvironment, Settings
 from app.database.session import get_db
 from app.models.entities import AuditLog, Organization, OrganizationMember, Workflow
 from app.schemas.api import (
@@ -41,10 +42,26 @@ router = APIRouter(prefix="/orgs", tags=["organizations"])
 )
 def create_organization(
     body: OrganizationCreateRequest,
+    request: Request,
     user: Annotated[AuthenticatedUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> OrganizationResponse:
     """Create a new tenant and atomically assign the authenticated creator as admin."""
+    settings: Settings = request.app.state.settings
+    allowlist = settings.org_creator_emails
+    user_email = (user.email or "").strip().lower()
+    if allowlist:
+        if not user_email or user_email not in allowlist:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Organization creation is restricted.",
+            )
+    elif settings.app_env != AppEnvironment.TEST:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Organization creation is restricted.",
+        )
+
     org = Organization(name=body.name, slug=body.slug)
     db.add(org)
     try:

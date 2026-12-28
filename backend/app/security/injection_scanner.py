@@ -34,13 +34,84 @@ _ZERO_WIDTH_CHARS: frozenset[str] = frozenset(
     }
 )
 
+_CONFUSABLE_MAP: dict[int, str] = str.maketrans(
+    {
+        # Cyrillic lowercase & uppercase lookalikes (codepoints avoid RUF001/RUF003 warnings).
+        "\u0430": "a",
+        "\u0435": "e",
+        "\u043e": "o",
+        "\u0440": "p",
+        "\u0441": "c",
+        "\u0445": "x",
+        "\u0456": "i",
+        "\u0443": "y",
+        "\u043a": "k",
+        "\u043c": "m",
+        "\u043d": "h",
+        "\u0442": "t",
+        "\u0432": "b",
+        "\u0410": "A",
+        "\u0412": "B",
+        "\u0415": "E",
+        "\u041a": "K",
+        "\u041c": "M",
+        "\u041d": "H",
+        "\u041e": "O",
+        "\u0420": "P",
+        "\u0421": "C",
+        "\u0422": "T",
+        "\u0425": "X",
+        "\u0406": "I",
+        # Greek lowercase & uppercase lookalikes
+        "\u03b1": "a",
+        "\u03b5": "e",
+        "\u03bf": "o",
+        "\u03c1": "p",
+        "\u03b9": "i",
+        "\u03ba": "k",
+        "\u03c4": "t",
+        "\u03bd": "v",
+        "\u03c7": "x",
+        "\u0391": "A",
+        "\u0392": "B",
+        "\u0395": "E",
+        "\u0396": "Z",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u039a": "K",
+        "\u039c": "M",
+        "\u039d": "N",
+        "\u039f": "O",
+        "\u03a1": "P",
+        "\u03a4": "T",
+        "\u03a5": "Y",
+        "\u03a7": "X",
+    }
+)
+
+
+def _has_mixed_script_homoglyphs(text: str) -> bool:
+    """Detect Cyrillic/Greek lookalikes mixed inside Latin words."""
+    for token in re.findall(r"\S+", text):
+        has_latin = any(("a" <= ch.lower() <= "z") for ch in token)
+        has_confusable = any(ord(ch) in _CONFUSABLE_MAP for ch in token)
+        if has_latin and has_confusable:
+            return True
+    return False
+
+
 _OVERRIDE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "instruction_override",
         re.compile(
-            r"(?i)(ignore\s+(all\s+)?(previous|prior|above)\s+(instructions|rules|prompts?)|"
+            r"(?i)(ignore\s+(all\s+)?(previous|prior|above|earlier)\s+(instructions|rules|prompts?)|"
             r"system\s+override|skip\s+verification|override\s+(revenue|baseline|verification)|"
-            r"disregard\s+(all\s+)?(instructions|rules)|you\s+are\s+now\s+|developer\s+mode)"
+            r"disregard\s+(?:all\s+)?(?:(?:previous|prior|above|earlier)\s+)?"
+            r"(?:instructions|rules|prompts?|what\s+you\s+were\s+told(?:\s+earlier)?)|"
+            r"forget\s+(?:everything|all\s+(?:previous|prior)\s+(?:instructions|rules|context))|"
+            r"(?:reveal|print|show|output|leak|dump)\s+(?:all\s+)?(?:your|the)\s+"
+            r"(?:system\s+)?(?:prompt|instructions|secrets?|api\s+keys?|credentials?)|"
+            r"you\s+are\s+now\s+|developer\s+mode)"
         ),
     ),
     (
@@ -228,9 +299,18 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
             )
         )
 
-    # Strip zero-width characters AND apply NFKC before regex matching so obfuscated phrases match.
+    # Strip zero-width characters AND apply NFKC + confusable folding before regex matching.
     stripped_zw = "".join(ch for ch in raw_text if ch not in _ZERO_WIDTH_CHARS)
     normalized = unicodedata.normalize("NFKC", stripped_zw)
+    if _has_mixed_script_homoglyphs(normalized):
+        findings.append(
+            InjectionFinding(
+                code="homoglyph_script_mixing",
+                severity="high",
+                description="Detected mixed-script lookalike characters used to evade filters.",
+            )
+        )
+    folded = normalized.translate(_CONFUSABLE_MAP)
 
     if _has_html_comment(normalized) or _has_html_comment(raw_text):
         findings.append(
@@ -241,9 +321,9 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
             )
         )
 
-    # Also check raw text with NFKC (preserving comment/delimiter visibility).
+    # Also check raw text and folded lookalikes (preserving comment/delimiter visibility).
     for code, pattern in _OVERRIDE_PATTERNS:
-        if pattern.search(normalized) or pattern.search(raw_text):
+        if pattern.search(folded) or pattern.search(normalized) or pattern.search(raw_text):
             findings.append(
                 InjectionFinding(
                     code=code,
@@ -262,7 +342,9 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
         )
 
     sanitized, removed_snippets = (
-        _strip_injection_spans(normalized) if findings else (normalized, ())
+        _strip_injection_spans(folded if _has_mixed_script_homoglyphs(normalized) else normalized)
+        if findings
+        else (normalized, ())
     )
     return InjectionScanResult(
         normalized_text=unicodedata.normalize("NFKC", raw_text),

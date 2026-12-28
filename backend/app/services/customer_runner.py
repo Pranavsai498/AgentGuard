@@ -311,6 +311,38 @@ def build_source_entries(customer_input: CustomerInput) -> list[SourceEntry]:
     return entries
 
 
+def match_rerun_claims_by_similarity(
+    claim_statements: list[tuple[str, str]],
+    new_statements: list[str],
+) -> dict[str, str]:
+    """Match old descendant claims to rerun statements by Jaccard token overlap (1-to-1)."""
+
+    def _toks(txt: str) -> set[str]:
+        return {w for w in re.findall(r"[a-z0-9]{2,}", txt.lower())}
+
+    matched_map: dict[str, str] = {}
+    used_new_indices: set[int] = set()
+    scored_pairs: list[tuple[float, str, int]] = []
+    for cid, old_stmt in claim_statements:
+        old_t = _toks(old_stmt)
+        if not old_t:
+            continue
+        for n_idx, new_stmt in enumerate(new_statements):
+            new_t = _toks(new_stmt)
+            if not new_t:
+                continue
+            inter = len(old_t.intersection(new_t))
+            if inter > 0:
+                scored_pairs.append((inter / len(old_t.union(new_t)), cid, n_idx))
+    scored_pairs.sort(key=lambda item: item[0], reverse=True)
+    for _score, cid, n_idx in scored_pairs:
+        if cid in matched_map or n_idx in used_new_indices:
+            continue
+        matched_map[cid] = new_statements[n_idx]
+        used_new_indices.add(n_idx)
+    return matched_map
+
+
 def _safe_publish(
     broker: ExecutionBroker | None,
     exec_id: str,
@@ -1633,14 +1665,54 @@ def _execute_customer_run_inner(
         updated_ids: list[str] = []
         verified_ids: list[str] = []
         all_ok = True
-        new_stmts = [sc.statement for sc in rerun_declared] if rerun_declared else []
-        for idx_c, cid in enumerate(descendant_claim_ids):
+        if rerun_declared:
+            new_stmts = [sc.statement for sc in rerun_declared]
+        else:
+            extracted_rerun = extract_claims_rule_based(
+                payload={"summary": rerun_text},
+                default_evidence_ids=list(evidence_text_map.keys())[:1],
+            )
+            new_stmts = [ec.statement for ec in extracted_rerun.claims] or (
+                [rerun_text.strip()] if rerun_text.strip() else []
+            )
+        # Match old descendant claims to rerun claims by token overlap (never index/full dump).
+        old_pairs = [
+            (cid, claim_by_id[cid].statement) for cid in descendant_claim_ids if cid in claim_by_id
+        ]
+        matched_map = match_rerun_claims_by_similarity(old_pairs, new_stmts)
+
+        for cid in descendant_claim_ids:
             c_row = claim_by_id.get(cid)
             if c_row is None:
                 continue
             if c_row.id not in orig_claims:
                 orig_claims[c_row.id] = c_row.statement
-            replacement_stmt = new_stmts[idx_c] if idx_c < len(new_stmts) else rerun_text
+            replacement_stmt = matched_map.get(cid)
+            if replacement_stmt is None:
+                c_row.verification_status = "needs_review"
+                c_row.agent_execution_id = rerun_exec.id
+                db.add(
+                    VerificationResultRecord(
+                        org_id=org_id,
+                        workflow_execution_id=execution.id,
+                        claim_id=c_row.id,
+                        tier="tier_1",
+                        status="needs_review",
+                        verifier_model=None,
+                        numeric_check_passed=None,
+                        schema_check_passed=True,
+                        evidence_anchored=bool(c_row.evidence_ids),
+                        latency_ms=0.0,
+                        tokens_used=0,
+                        reason_codes=["fix_ladder_rerun_unmatched"],
+                        rationale=(
+                            "Downstream rerun did not return a matching updated claim; "
+                            "kept original text and routed to needs_review."
+                        ),
+                    )
+                )
+                all_ok = False
+                continue
             c_row.statement = replacement_stmt
             c_row.numeric_values = extract_numbers(replacement_stmt)[:32]
             c_row.agent_execution_id = rerun_exec.id

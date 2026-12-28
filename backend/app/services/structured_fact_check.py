@@ -357,6 +357,8 @@ def _quantities_equal(a: ScaledQuantity, b: ScaledQuantity) -> bool:
         return False
     if a.currency and b.currency and a.currency != b.currency:
         return False
+    if a.scaled_value.is_integer() and b.scaled_value.is_integer():
+        return a.scaled_value == b.scaled_value
     tol = max(1e-6, abs(b.scaled_value) * 0.005)
     return math.isclose(a.scaled_value, b.scaled_value, abs_tol=tol)
 
@@ -513,12 +515,124 @@ def _verify_explicit_calculations(
     return verified_rhs, verified_spans
 
 
+_SUBJECT_ACTOR_RE = re.compile(
+    r"(?:^|[.!?;,]\s*)([A-Z][a-z]{2,20})\s+"
+    r"(?:approved|rejected|signed|announced|reported|confirmed|denied|founded|acquired|"
+    r"sold|bought|launched|built|created|led|joined|left|hired|fired|authored|wrote|"
+    r"reviewed|verified|paid|received|won|lost|gained|submitted|audited|authorized|"
+    r"oversaw|managed|directed|proposed|finalized|completed|cancelled|canceled)\b"
+)
+_NON_ENTITY_STARTERS = frozenset(
+    {
+        "The",
+        "This",
+        "That",
+        "These",
+        "Those",
+        "Both",
+        "All",
+        "Each",
+        "Some",
+        "Many",
+        "Most",
+        "Several",
+        "Company",
+        "Firm",
+        "Organization",
+        "Revenue",
+        "Sales",
+        "Profit",
+        "Margin",
+        "Income",
+        "Costs",
+        "Cost",
+        "Expenses",
+        "Churn",
+        "Growth",
+        "Retention",
+        "Valuation",
+        "Cash",
+        "Debt",
+        "Tax",
+        "Guidance",
+        "Forecast",
+        "Report",
+        "Source",
+        "Sources",
+        "Agent",
+        "Agents",
+        "Team",
+        "Board",
+        "Management",
+        "Customers",
+        "Customer",
+        "Accounts",
+        "Users",
+        "Employees",
+        "Staff",
+        "Market",
+        "Product",
+        "Platform",
+        "System",
+        "Total",
+        "Net",
+        "Gross",
+        "Operating",
+        "Active",
+        "Monthly",
+        "Quarterly",
+        "Annual",
+        "Prior",
+        "Previous",
+        "Current",
+        "Based",
+        "According",
+        "However",
+        "Overall",
+        "Therefore",
+        "Meanwhile",
+        "Additionally",
+        "Finally",
+        "Summary",
+        "Table",
+        "Figure",
+        "Note",
+        "Notes",
+        "Data",
+        "Evidence",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    }
+)
+
+
 def _extract_strict_entities(claim_text: str) -> list[str]:
     found: list[str] = []
     for m in _TITLE_NAME_RE.finditer(claim_text):
         name = m.group(1).strip()
         if name and name not in found:
             found.append(name)
+    for m in _SUBJECT_ACTOR_RE.finditer(claim_text):
+        actor = m.group(1).strip()
+        if actor and actor not in _NON_ENTITY_STARTERS and actor not in found:
+            found.append(actor)
     for m in _PROPER_PHRASE_RE.finditer(claim_text):
         phrase = m.group(1).strip()
         words = phrase.split()

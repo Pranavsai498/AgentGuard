@@ -10,8 +10,11 @@ from sqlalchemy.orm import Session
 from app.models.entities import UsageQuota
 
 UNLIMITED_RUNS_THRESHOLD = 1_000_000
-UNLIMITED_TOKENS_PER_RUN = 10_000_000
-DEFAULT_MAX_FILE_BYTES = 52_428_800  # 50 MB practical safety ceiling
+DEFAULT_RUNS_PER_DAY = 50
+DEFAULT_TOKENS_PER_RUN = 20_000
+DEFAULT_MAX_URL_FETCHES_PER_DAY = 100
+DEFAULT_RATE_LIMIT_PER_MINUTE = 60
+DEFAULT_MAX_FILE_BYTES = 4 * 1024 * 1024  # 4 MB ceiling aligned with serverless upload limits
 
 
 class QuotaExceededError(RuntimeError):
@@ -30,11 +33,11 @@ def get_or_create_quota(db: Session, org_id: str) -> UsageQuota:
         quota = UsageQuota(
             org_id=org_id,
             usage_date=today,
-            runs_per_day=UNLIMITED_RUNS_THRESHOLD,
-            tokens_per_run=UNLIMITED_TOKENS_PER_RUN,
+            runs_per_day=DEFAULT_RUNS_PER_DAY,
+            tokens_per_run=DEFAULT_TOKENS_PER_RUN,
             max_file_bytes=DEFAULT_MAX_FILE_BYTES,
-            max_url_fetches_per_day=UNLIMITED_RUNS_THRESHOLD,
-            rate_limit_per_minute=1_000,
+            max_url_fetches_per_day=DEFAULT_MAX_URL_FETCHES_PER_DAY,
+            rate_limit_per_minute=DEFAULT_RATE_LIMIT_PER_MINUTE,
             runs_used_today=0,
             url_fetches_used_today=0,
             tokens_used_total=0,

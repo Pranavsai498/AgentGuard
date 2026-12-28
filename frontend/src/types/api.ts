@@ -286,6 +286,7 @@ export interface CustomerQuotaResponse {
 }
 
 export interface UploadedFileResponse {
+  source_id: string;
   file_id: string;
   safe_filename: string;
   detected_type: string;
@@ -301,6 +302,7 @@ export interface UploadedFileResponse {
 }
 
 export interface UrlFetchResponse {
+  source_id: string;
   final_url: string;
   content_type: string;
   byte_length: number;

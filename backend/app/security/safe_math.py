@@ -23,6 +23,19 @@ _INLINE_EXPR_RE = re.compile(
 )
 _ISO_DATE_LIKE_RE = re.compile(r"^\d{4}-\d{1,2}-\d{1,2}$")
 _PHONE_LIKE_RE = re.compile(r"^\d{3}-\d{3,4}-\d{4}$")
+_DATE_RANGE_RE = re.compile(r"^(?:19|20)\d{2}\s*[-/]\s*(?:\d{2}|\d{4})$")
+_MONTH_DAY_PAIR_RE = re.compile(r"^(?:0?[1-9]|1[0-2])\s*/\s*(?:0?[1-9]|[12]\d|3[01])$")
+_TIGHT_RANGE_RE = re.compile(r"^\d+\s*[-/]\s*\d+$")
+
+
+def _looks_like_date_or_range(raw_expr: str) -> bool:
+    return bool(
+        _ISO_DATE_LIKE_RE.match(raw_expr)
+        or _PHONE_LIKE_RE.match(raw_expr)
+        or _DATE_RANGE_RE.match(raw_expr)
+        or _MONTH_DAY_PAIR_RE.match(raw_expr)
+    )
+
 
 _BIN_OPS: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
@@ -91,7 +104,7 @@ def extract_pure_arithmetic_task(task_text: str) -> tuple[str, float] | None:
     if m is None:
         return None
     expr = " ".join(m.group(1).split())
-    if _ISO_DATE_LIKE_RE.match(expr) or _PHONE_LIKE_RE.match(expr):
+    if _looks_like_date_or_range(expr):
         return None
     if not any(op in expr for op in ("+", "-", "*", "/", "%", "^")):
         return None
@@ -106,8 +119,14 @@ def evaluate_inline_expressions(text: str) -> list[float]:
     results: list[float] = []
     for match in _INLINE_EXPR_RE.finditer(text):
         raw_expr = match.group(1).strip()
-        if _ISO_DATE_LIKE_RE.match(raw_expr) or _PHONE_LIKE_RE.match(raw_expr):
+        if _looks_like_date_or_range(raw_expr):
             continue
+        # Reject tight unspaced '-' or '/' pairs (e.g. "10-20", "12/28") unless adjacent to '='.
+        if _TIGHT_RANGE_RE.match(raw_expr) and ("-" in raw_expr or "/" in raw_expr):
+            before = text[max(0, match.start() - 4) : match.start()]
+            after = text[match.end() : min(len(text), match.end() + 4)]
+            if "=" not in before and "=" not in after and " " not in raw_expr:
+                continue
         val = safe_eval_arithmetic(raw_expr)
         if val is not None:
             results.append(val)

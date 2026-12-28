@@ -421,8 +421,8 @@ export async function createCustomerRun(
     task_text: string;
     protection_level: "standard" | "strict";
     sources: Array<{ label: string; text: string }>;
-    fetched_sources: UrlFetchResponse[];
-    uploaded_files: UploadedFileResponse[];
+    fetched_source_ids: string[];
+    uploaded_file_ids: string[];
     seed?: number;
   },
 ): Promise<CustomerRunDetailResponse> {

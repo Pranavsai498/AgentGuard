@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import (
@@ -35,13 +35,18 @@ from app.models.entities import (
     InjectedFault,
     RecoveryOperation,
     RunPlan,
+    StoredSource,
     TelemetryMetric,
     VerificationResultRecord,
     WorkflowExecution,
 )
 from app.schemas.core import AuditEventType, NormalizedStr
 from app.security.auth import OrgPrincipal, OrgRole, require_org_role
-from app.security.file_ingestion import FileValidationError, validate_and_ingest_file
+from app.security.file_ingestion import (
+    FileValidationError,
+    delete_supabase_storage_object,
+    validate_and_ingest_file,
+)
 from app.security.injection_scanner import scan_untrusted_text
 from app.security.ssrf_guard import SsrfBlockedError, UrlFetchError, fetch_url_safely
 from app.services.audit import append_audit_log
@@ -56,6 +61,7 @@ from app.services.quotas import (
     consume_url_fetch_quota,
     get_or_create_quota,
 )
+from app.services.run_totals import recompute_run_claim_totals
 from app.services.tier1_verifier import Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
 
@@ -82,11 +88,12 @@ class UrlFetchRequest(BaseModel):
 
 
 class UrlFetchResponse(BaseModel):
-    """Sanitized remote URL source payload."""
+    """Sanitized remote URL source payload backed by a server StoredSource row."""
 
+    source_id: str = Field(max_length=64)
     final_url: str = Field(max_length=2048)
     content_type: str = Field(max_length=128)
-    byte_length: int = Field(ge=0, le=52_428_800)
+    byte_length: int = Field(ge=0, le=4 * 1024 * 1024)
     raw_sha256: str = Field(max_length=128)
     extracted_text: str = Field(max_length=100_000)
     injection_flagged: bool
@@ -95,12 +102,13 @@ class UrlFetchResponse(BaseModel):
 
 
 class UploadedFileResponse(BaseModel):
-    """Metadata and safe extraction result for an uploaded customer document."""
+    """Metadata and safe extraction result for a server-persisted uploaded document."""
 
+    source_id: str = Field(max_length=64)
     file_id: str = Field(max_length=64)
     safe_filename: str = Field(max_length=128)
     detected_type: str = Field(max_length=32)
-    byte_length: int = Field(ge=0, le=52_428_800)
+    byte_length: int = Field(ge=0, le=4 * 1024 * 1024)
     page_count: int | None = Field(default=None, ge=0, le=10_000)
     raw_sha256: str = Field(max_length=128)
     extracted_text: str = Field(max_length=100_000)
@@ -119,8 +127,8 @@ class CustomerRunCreateRequest(BaseModel):
     task_text: NormalizedStr = Field(min_length=5, max_length=16_000)
     protection_level: Literal["standard", "strict"] = "standard"
     sources: list[PastedSourceInput] = Field(default_factory=list, max_length=50)
-    fetched_sources: list[UrlFetchResponse] = Field(default_factory=list, max_length=50)
-    uploaded_files: list[UploadedFileResponse] = Field(default_factory=list, max_length=50)
+    fetched_source_ids: list[str] = Field(default_factory=list, max_length=50)
+    uploaded_file_ids: list[str] = Field(default_factory=list, max_length=50)
     mode: RuntimeMode | None = None
     seed: int = Field(default=42, ge=0, le=2_147_483_647)
 
@@ -253,7 +261,7 @@ def get_customer_usage(
     response_model=UploadedFileResponse,
     summary="Upload and safely extract a txt, csv, pdf, or docx file",
 )
-async def upload_customer_file(
+def upload_customer_file(
     request: Request,
     principal: Annotated[OrgPrincipal, Depends(require_org_role(*_CUSTOMER_ROLES))],
     db: Annotated[Session, Depends(get_db)],
@@ -261,14 +269,32 @@ async def upload_customer_file(
 ) -> UploadedFileResponse:
     """Validate file content/magic bytes, extract text safely, and scan for prompt injection."""
     quota = get_or_create_quota(db, principal.org_id)
-    raw = await file.read(quota.max_file_bytes + 1)
     settings: Settings = request.app.state.settings
+    effective_max_bytes = min(quota.max_file_bytes, settings.max_upload_file_bytes)
+    raw = file.file.read(effective_max_bytes + 1)
+    # Opportunistically expire unattached uploads older than 24h to prevent storage leaks.
+    cutoff = datetime.now(UTC) - timedelta(hours=24)
+    stale_sources = (
+        db.execute(
+            select(StoredSource).where(
+                StoredSource.org_id == principal.org_id,
+                StoredSource.workflow_execution_id.is_(None),
+                StoredSource.created_at < cutoff,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for stale in stale_sources:
+        if stale.storage_path:
+            delete_supabase_storage_object(settings=settings, storage_path=stale.storage_path)
+        db.delete(stale)
     try:
         result = validate_and_ingest_file(
             filename=file.filename or "upload.txt",
             raw_bytes=raw,
             org_id=principal.org_id,
-            max_file_bytes=quota.max_file_bytes,
+            max_file_bytes=effective_max_bytes,
             settings=settings,
         )
     except FileValidationError as exc:
@@ -276,6 +302,27 @@ async def upload_customer_file(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+    stored_source = StoredSource(
+        id=result.file_id,
+        org_id=principal.org_id,
+        created_by=principal.user.user_id,
+        source_type="file",
+        label=result.safe_filename,
+        uri=None,
+        detected_type=result.detected_type,
+        byte_length=result.byte_length,
+        page_count=result.page_count,
+        raw_sha256=result.raw_sha256,
+        extracted_text=result.extracted_text,
+        injection_flagged=result.injection_flagged,
+        injection_styles=list(result.injection_styles),
+        injection_reasons=list(result.injection_reasons),
+        storage_backend=result.storage_backend,
+        storage_path=result.storage_path,
+    )
+    db.add(stored_source)
+    db.flush()
 
     if result.injection_flagged:
         append_audit_log(
@@ -297,6 +344,7 @@ async def upload_customer_file(
         db.commit()
 
     return UploadedFileResponse(
+        source_id=stored_source.id,
         file_id=result.file_id,
         safe_filename=result.safe_filename,
         detected_type=result.detected_type,
@@ -347,6 +395,26 @@ def fetch_customer_url_source(
         db.commit()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
+    stored_url = StoredSource(
+        org_id=principal.org_id,
+        created_by=principal.user.user_id,
+        source_type="url",
+        label=fetched.final_url[:256],
+        uri=fetched.final_url,
+        detected_type=fetched.content_type[:128],
+        byte_length=fetched.byte_length,
+        page_count=None,
+        raw_sha256=fetched.raw_sha256,
+        extracted_text=fetched.extracted_text,
+        injection_flagged=fetched.injection_flagged,
+        injection_styles=list(fetched.injection_styles),
+        injection_reasons=list(fetched.injection_reasons),
+        storage_backend="url_fetch",
+        storage_path=None,
+    )
+    db.add(stored_url)
+    db.flush()
+
     if fetched.injection_flagged:
         append_audit_log(
             db,
@@ -366,6 +434,7 @@ def fetch_customer_url_source(
         db.commit()
 
     return UrlFetchResponse(
+        source_id=stored_url.id,
         final_url=fetched.final_url,
         content_type=fetched.content_type,
         byte_length=fetched.byte_length,
@@ -434,14 +503,32 @@ def start_customer_run(
                 "uri": None,
             }
         )
-    for idx, fsrc in enumerate(body.fetched_sources):
-        # Always re-scan and recompute SHA-256 server-side; never trust client flags.
-        rescan = scan_untrusted_text(fsrc.extracted_text)
-        server_sha = hashlib.sha256(fsrc.extracted_text.encode("utf-8")).hexdigest()
+    attached_stored_sources: list[StoredSource] = []
+    seen_url_ids: set[str] = set()
+    for idx, source_id in enumerate(body.fetched_source_ids):
+        if source_id in seen_url_ids:
+            continue
+        seen_url_ids.add(source_id)
+        stored = db.execute(
+            select(StoredSource).where(
+                StoredSource.id == source_id,
+                StoredSource.org_id == principal.org_id,
+                StoredSource.source_type == "url",
+            )
+        ).scalar_one_or_none()
+        if stored is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Source not found.",
+            )
+        attached_stored_sources.append(stored)
+        # Re-scan server-stored text (never trust client-supplied text or flags).
+        rescan = scan_untrusted_text(stored.extracted_text)
+        server_sha = hashlib.sha256(stored.extracted_text.encode("utf-8")).hexdigest()
         if rescan.flagged:
             injection_findings.append(
                 {
-                    "origin": f"url:{fsrc.final_url[:200]}",
+                    "origin": f"url:{(stored.uri or stored.label)[:200]}",
                     "styles": list(rescan.reason_codes),
                     "reasons": [f.description for f in rescan.findings],
                 }
@@ -450,37 +537,64 @@ def start_customer_run(
             {
                 "source_id": f"url-{idx + 1}",
                 "source_type": "retrieved_document",
-                "label": fsrc.final_url[:120],
-                "text": fsrc.extracted_text,
-                "uri": fsrc.final_url,
+                "label": stored.label[:120],
+                "text": stored.extracted_text,
+                "uri": stored.uri,
                 "raw_sha256": server_sha,
             }
         )
 
-    serialized_files = []
+    serialized_files: list[dict[str, Any]] = []
     valid_storage_paths: list[str] = []
-    for f in body.uploaded_files:
-        f_scan = scan_untrusted_text(f.extracted_text)
-        f_sha = hashlib.sha256(f.extracted_text.encode("utf-8")).hexdigest()
-        fd = f.model_dump()
-        fd["injection_flagged"] = f_scan.flagged
-        fd["injection_styles"] = list(f_scan.reason_codes)
-        fd["injection_reasons"] = [x.description for x in f_scan.findings]
-        fd["raw_sha256"] = f_sha
-        # Reject cross-org storage_path spoofing.
-        sp = f.storage_path
+    seen_file_ids: set[str] = set()
+    for file_source_id in body.uploaded_file_ids:
+        if file_source_id in seen_file_ids:
+            continue
+        seen_file_ids.add(file_source_id)
+        stored_f = db.execute(
+            select(StoredSource).where(
+                StoredSource.id == file_source_id,
+                StoredSource.org_id == principal.org_id,
+                StoredSource.source_type == "file",
+            )
+        ).scalar_one_or_none()
+        if stored_f is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Source not found.",
+            )
+        attached_stored_sources.append(stored_f)
+        f_scan = scan_untrusted_text(stored_f.extracted_text)
+        f_sha = hashlib.sha256(stored_f.extracted_text.encode("utf-8")).hexdigest()
+        sp = stored_f.storage_path
         if sp and (
             sp.startswith(f"agentguard-customer-uploads/{principal.org_id}/")
             or sp.startswith(f"{principal.org_id}/")
         ):
             valid_storage_paths.append(sp)
         else:
-            fd["storage_path"] = None
-        serialized_files.append(fd)
+            sp = None
+        serialized_files.append(
+            {
+                "source_id": stored_f.id,
+                "file_id": stored_f.id,
+                "safe_filename": stored_f.label,
+                "detected_type": stored_f.detected_type or "txt",
+                "byte_length": stored_f.byte_length,
+                "page_count": stored_f.page_count,
+                "raw_sha256": f_sha,
+                "extracted_text": stored_f.extracted_text,
+                "injection_flagged": f_scan.flagged,
+                "injection_styles": list(f_scan.reason_codes),
+                "injection_reasons": [x.description for x in f_scan.findings],
+                "storage_backend": stored_f.storage_backend,
+                "storage_path": sp,
+            }
+        )
         if f_scan.flagged:
             injection_findings.append(
                 {
-                    "origin": f"file:{f.safe_filename}",
+                    "origin": f"file:{stored_f.label}",
                     "styles": list(f_scan.reason_codes),
                     "reasons": [x.description for x in f_scan.findings],
                 }
@@ -537,6 +651,11 @@ def start_customer_run(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"LLM execution failed: {type(exc).__name__}.",
         ) from exc
+
+    if attached_stored_sources:
+        for stored_src in attached_stored_sources:
+            stored_src.workflow_execution_id = summary.execution_id
+        db.commit()
 
     return _build_run_detail(db, principal.org_id, summary.execution_id)
 
@@ -611,6 +730,7 @@ def get_customer_run_detail(
 )
 def delete_customer_run(
     execution_id: Annotated[str, Path(min_length=1, max_length=64)],
+    request: Request,
     principal: Annotated[OrgPrincipal, Depends(require_org_role(*_CUSTOMER_ROLES))],
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
@@ -636,7 +756,35 @@ def delete_customer_run(
             detail="Cannot delete an active run while it is still executing.",
         )
 
+    settings: Settings = request.app.state.settings
+    linked_sources = (
+        db.execute(
+            select(StoredSource).where(
+                StoredSource.org_id == principal.org_id,
+                StoredSource.workflow_execution_id == execution_id,
+            )
+        )
+        .scalars()
+        .all()
+    )
+    paths_to_delete: list[str] = []
+    for sp in ci.storage_paths or []:
+        if isinstance(sp, str) and sp:
+            paths_to_delete.append(sp)
+    for src in linked_sources:
+        if src.storage_path and src.storage_path not in paths_to_delete:
+            paths_to_delete.append(src.storage_path)
+    for sp in paths_to_delete:
+        delete_supabase_storage_object(settings=settings, storage_path=sp)
+
     ci_id = ci.id
+    if linked_sources:
+        db.execute(
+            delete(StoredSource).where(
+                StoredSource.org_id == principal.org_id,
+                StoredSource.workflow_execution_id == execution_id,
+            )
+        )
     session_ids = (
         db.execute(
             select(ChatSession.id).where(
@@ -1044,11 +1192,30 @@ def review_customer_claim(
     if body.decision == "rejected" and claim.id in orig_claims_map:
         from app.security.claim_extractor import extract_numbers
 
+        current_statement = claim.statement
         restored_statement = str(orig_claims_map[claim.id])
         claim.statement = restored_statement
         claim.numeric_values = extract_numbers(restored_statement)[:32]
-        if meta.get("original_answer"):
-            meta["final_answer"] = str(meta["original_answer"])[:6000]
+        answer = str(meta.get("final_answer") or "")
+        if current_statement and current_statement in answer:
+            meta["final_answer"] = answer.replace(current_statement, restored_statement, 1)[:6000]
+        else:
+            db.flush()
+            run_claims = (
+                db.execute(
+                    select(Claim)
+                    .where(
+                        Claim.org_id == principal.org_id,
+                        Claim.workflow_execution_id == execution_id,
+                    )
+                    .order_by(Claim.extracted_at, Claim.id)
+                )
+                .scalars()
+                .all()
+            )
+            rebuilt = " ".join(c.statement.strip() for c in run_claims if c.statement.strip())
+            if rebuilt:
+                meta["final_answer"] = rebuilt[:6000]
         restored_original = True
 
     claim.verification_status = body.decision
@@ -1080,34 +1247,9 @@ def review_customer_claim(
     db.add(review_row)
     db.flush()
 
-    all_claims = (
-        db.execute(
-            select(Claim).where(
-                Claim.org_id == principal.org_id,
-                Claim.workflow_execution_id == execution_id,
-            )
-        )
-        .scalars()
-        .all()
+    claims_total, claims_verified, claims_flagged, protection_status, calm_message = (
+        recompute_run_claim_totals(db, principal.org_id, execution_id, execution, meta)
     )
-    claims_total = len(all_claims)
-    claims_verified = sum(1 for c in all_claims if c.verification_status == "verified")
-    claims_flagged = claims_total - claims_verified
-    if claims_flagged == 0 and claims_total > 0:
-        protection_status = "verified"
-        calm_message: str | None = f"All {claims_total} claims reviewed and verified."
-    else:
-        prior_status = str(meta.get("protection_status") or "needs_attention")
-        protection_status = "provisional" if prior_status == "provisional" else "needs_attention"
-        calm_message = None
-    execution.run_metadata = {
-        **meta,
-        "claims_total": claims_total,
-        "claims_verified": claims_verified,
-        "claims_flagged": claims_flagged,
-        "protection_status": protection_status,
-        "calm_message": calm_message,
-    }
 
     append_audit_log(
         db,

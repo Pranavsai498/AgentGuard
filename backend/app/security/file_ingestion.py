@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_EXTENSIONS = frozenset({".txt", ".csv", ".pdf", ".docx"})
 MAX_PDF_PAGES = 20
+MAX_CSV_ROWS = 500
 MAX_DOCX_UNCOMPRESSED_BYTES = 15_000_000
 MAX_EXTRACTED_CHARS = 24_000
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
@@ -148,11 +149,17 @@ def _extract_plain_or_csv(raw: bytes, ext: str) -> str:
         sample = io.StringIO(text)
         reader = csv.reader(sample)
         rows: list[str] = []
-        for idx, row in enumerate(reader):
-            if idx >= 500:
-                break
-            if row:
-                rows.append(" | ".join(cell.strip() for cell in row))
+        try:
+            for idx, row in enumerate(reader):
+                if idx >= MAX_CSV_ROWS:
+                    raise FileValidationError(
+                        f"CSV has too many rows (max {MAX_CSV_ROWS}) to verify completely. "
+                        "Please split it."
+                    )
+                if row:
+                    rows.append(" | ".join(cell.strip() for cell in row))
+        except csv.Error as exc:
+            raise FileValidationError("Invalid CSV file.") from exc
         return "\n".join(rows)
     return text
 
@@ -207,6 +214,56 @@ def _upload_to_private_supabase_bucket(
     return "local_hash_only", None
 
 
+def delete_supabase_storage_object(
+    *,
+    settings: Settings,
+    storage_path: str,
+) -> bool:
+    """Delete a stored object from Supabase Storage; log failures without crashing deletion."""
+    if (
+        not storage_path
+        or settings.local_only_mode
+        or not settings.supabase_url
+        or "your-project-ref" in settings.supabase_url
+        or settings.supabase_service_role_key is None
+    ):
+        return False
+
+    service_key = settings.supabase_service_role_key.get_secret_value().strip()
+    if not service_key or service_key.startswith("your-"):
+        return False
+
+    cleaned = storage_path.lstrip("/")
+    if "/" not in cleaned:
+        return False
+    bucket, object_path = cleaned.split("/", 1)
+    delete_url = f"{settings.supabase_url.rstrip('/')}/storage/v1/object/{bucket}/{object_path}"
+    import httpx
+
+    try:
+        with httpx.Client(timeout=httpx.Timeout(10.0)) as client:
+            resp = client.delete(
+                delete_url,
+                headers={
+                    "Authorization": f"Bearer {service_key}",
+                    "apikey": service_key,
+                },
+            )
+        if resp.status_code in {200, 204, 404}:
+            return True
+        logger.warning(
+            "Supabase Storage delete returned non-2xx; object may remain for retry",
+            extra={"status_code": resp.status_code, "storage_path": cleaned[:200]},
+        )
+        return False
+    except httpx.HTTPError:
+        logger.warning(
+            "Supabase Storage delete failed; object may remain for retry",
+            extra={"storage_path": cleaned[:200]},
+        )
+        return False
+
+
 def validate_and_ingest_file(
     *,
     filename: str,
@@ -250,9 +307,14 @@ def validate_and_ingest_file(
     if not raw_text.strip():
         raise FileValidationError("Uploaded file contained no extractable text.")
 
-    bounded_text = raw_text[: MAX_EXTRACTED_CHARS * 2]
-    scan = scan_untrusted_text(bounded_text)
-    normalized = unicodedata.normalize("NFKC", raw_text).strip()[:MAX_EXTRACTED_CHARS]
+    normalized_full = unicodedata.normalize("NFKC", raw_text).strip()
+    if len(normalized_full) > MAX_EXTRACTED_CHARS:
+        raise FileValidationError(
+            f"File is too long to verify completely (max {MAX_EXTRACTED_CHARS:,} characters). "
+            "Please split it."
+        )
+    scan = scan_untrusted_text(normalized_full)
+    normalized = normalized_full
     file_id = str(uuid4())
     storage_backend, storage_path = _upload_to_private_supabase_bucket(
         settings=settings,

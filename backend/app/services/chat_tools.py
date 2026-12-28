@@ -254,11 +254,10 @@ def execute_confirmed_chat_action(
     detail: str
 
     if action_type == "reverify_claim_tier2":
-        target = next((c for c in claims if c.id == params.get("claim_id")), None)
-        if target is None and claims:
-            target = claims[0]
+        requested_claim_id = params.get("claim_id")
+        target = next((c for c in claims if c.id == requested_claim_id), None)
         if target is None:
-            raise ValueError("No claims exist on this run to re-verify.")
+            raise ValueError("Claim not found.")
         budget = RunBudgetTracker(token_budget=4000, time_limit_seconds=30.0)
         out = tier2_verifier.verify_flagged_claim(
             run_id=execution_id,
@@ -291,6 +290,14 @@ def execute_confirmed_chat_action(
             )
         )
         target.verification_status = out.result.status.value
+        db.flush()
+        execution_row = db.get(WorkflowExecution, execution_id)
+        if execution_row is not None:
+            from app.services.run_totals import recompute_run_claim_totals
+
+            recompute_run_claim_totals(
+                db, org_id, execution_id, execution_row, dict(execution_row.run_metadata or {})
+            )
         detail = (
             f"Tier 2 re-verified claim [{target.id[:8]}] as '{out.result.status.value}': "
             f"{out.result.rationale}"

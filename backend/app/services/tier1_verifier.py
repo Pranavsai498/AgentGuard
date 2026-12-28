@@ -32,11 +32,13 @@ EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
 
 _NEG_DIR_RE = re.compile(
-    r"\b(?:declined|decline|fell|fall|dropped|drop|collapsed|decreased|decrease|down)\b",
+    r"\b(?:declined|decline|fell|fall|dropped|drop|collapsed|decreased|decrease|down|"
+    r"lost|lose|loses|loss|losses)\b",
     re.IGNORECASE,
 )
 _POS_DIR_RE = re.compile(
-    r"\b(?:grew|grow|growth|up|rose|rise|risen|increased|increase|higher)\b",
+    r"\b(?:grew|grow|growth|up|rose|rise|risen|increased|increase|higher|"
+    r"gained|gain|gains)\b",
     re.IGNORECASE,
 )
 _NEGATION_RE = re.compile(r"\b(?:not|never|no|none|neither|nor|without)\b", re.IGNORECASE)
@@ -141,6 +143,12 @@ class Tier1MlModels:
         """Vectorized MiniLM + DeBERTa scoring across multiple (claim, premise) pairs."""
         if not pairs:
             return []
+        # Support subclasses/stubs that only override score() without duplicating batch logic.
+        if (
+            type(self).score is not Tier1MlModels.score
+            and type(self).score_batch is Tier1MlModels.score_batch
+        ):
+            return [self.score(claim=claim, premise=premise) for claim, premise in pairs]
         if not self._ensure_loaded():
             return [
                 MlSignals(
@@ -194,6 +202,33 @@ def _matches_direct_only(num: float, evidence_nums: list[float]) -> bool:
     return any(_approx_equal(num, e) for e in evidence_nums)
 
 
+def _best_matching_sentence(claim: str, premise: str) -> str:
+    """Select the single sentence/line in premise most relevant to claim (even for short text)."""
+    snippets = [
+        s.strip(" -*\t")
+        for s in re.split(r"(?<=[.!?])\s+|\n+", premise)
+        if len(s.strip(" -*\t")) >= 4
+    ]
+    if len(snippets) <= 1:
+        return snippets[0] if snippets else premise
+    claim_tokens = _content_tokens(claim)
+    claim_nums = set(extract_numbers(claim))
+    best_snip = snippets[0]
+    best_score = -1.0
+    for snip in snippets:
+        snip_tokens = _content_tokens(snip)
+        lex_hit = (
+            len(claim_tokens.intersection(snip_tokens)) / len(claim_tokens) if claim_tokens else 0.0
+        )
+        snip_nums = set(extract_numbers(snip))
+        num_hit = (len(claim_nums.intersection(snip_nums)) / len(claim_nums)) if claim_nums else 0.0
+        score = lex_hit + (0.6 * num_hit)
+        if score > best_score:
+            best_score = score
+            best_snip = snip
+    return best_snip
+
+
 def check_numeric_and_polarity(
     *,
     claim_text: str,
@@ -209,15 +244,21 @@ def check_numeric_and_polarity(
     if any(marker in lowered_claim for marker in _CONTRADICTION_MARKERS):
         reasons.append("contradiction_or_byzantine_marker")
 
-    # Compare polarity symmetrically against the best-matching evidence text (word boundaries).
+    # Compare polarity & negation symmetrically against the best-matching evidence sentence.
+    target_ev = _best_matching_sentence(claim_text, evidence_text)
     claim_neg = bool(_NEG_DIR_RE.search(claim_text))
     claim_pos = bool(_POS_DIR_RE.search(claim_text))
-    ev_neg = bool(_NEG_DIR_RE.search(evidence_text))
-    ev_pos = bool(_POS_DIR_RE.search(evidence_text))
+    ev_neg = bool(_NEG_DIR_RE.search(target_ev))
+    ev_pos = bool(_POS_DIR_RE.search(target_ev))
     if (claim_neg and not claim_pos and ev_pos and not ev_neg) or (
         claim_pos and not claim_neg and ev_neg and not ev_pos
     ):
         reasons.append("polarity_contradiction")
+    elif _token_overlap_score(claim_text, target_ev) >= 0.5:
+        claim_negated = bool(_NEGATION_RE.search(claim_text))
+        ev_negated = bool(_NEGATION_RE.search(target_ev))
+        if claim_negated != ev_negated:
+            reasons.append("polarity_contradiction")
 
     structured = check_structured_claim(claim_text=claim_text, source_text=evidence_text)
     if not structured.passed:
@@ -442,7 +483,7 @@ class Tier1Verifier:
         focused_overlap = _token_overlap_score(scan.clean_text, focused_premise)
         claim_negated = bool(_NEGATION_RE.search(scan.clean_text))
         ev_negated = bool(_NEGATION_RE.search(focused_premise))
-        negation_added = claim_negated and not ev_negated
+        negation_mismatch = claim_negated != ev_negated
         ml_sig = self._ml.score(claim=scan.clean_text, premise=focused_premise)
         sim_signal = ml_sig.similarity
         if ml_sig.backend_used != "hf_cpu":
@@ -504,7 +545,7 @@ class Tier1Verifier:
             )
             or (
                 focused_overlap >= 0.78
-                and not negation_added
+                and not negation_mismatch
                 and ml_sig.nli_label != NliLabel.CONTRADICTION
                 and (ml_sig.similarity or 0.0) >= 0.50
             )
@@ -735,7 +776,7 @@ class Tier1Verifier:
             ml_sig = cache[rec["pair_key"]]
             reasons = list(rec["reasons"])
             focused_overlap = _token_overlap_score(rec["clean_text"], rec["focused_premise"])
-            negation_added = bool(_NEGATION_RE.search(rec["clean_text"])) and not bool(
+            negation_mismatch = bool(_NEGATION_RE.search(rec["clean_text"])) != bool(
                 _NEGATION_RE.search(rec["focused_premise"])
             )
             sim_signal = ml_sig.similarity
@@ -763,7 +804,7 @@ class Tier1Verifier:
                 )
                 or (
                     focused_overlap >= 0.78
-                    and not negation_added
+                    and not negation_mismatch
                     and ml_sig.nli_label != NliLabel.CONTRADICTION
                     and (ml_sig.similarity or 0.0) >= 0.50
                 )

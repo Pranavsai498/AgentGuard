@@ -330,8 +330,8 @@ export function MyWorkspacePage({
         task_text: taskText.trim(),
         protection_level: protectionLevel,
         sources: pendingSources,
-        fetched_sources: fetchedSources,
-        uploaded_files: uploadedFiles,
+        fetched_source_ids: fetchedSources.map((u) => u.source_id),
+        uploaded_file_ids: uploadedFiles.map((f) => f.source_id),
       });
       const { invalidatePrefix } = await import("../lib/swrCache");
       invalidatePrefix(`${orgId}:customer-runs`);
@@ -507,7 +507,7 @@ export function MyWorkspacePage({
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong bg-surface-primary px-3 py-3.5 text-xs text-text-secondary transition-colors hover:border-gold hover:text-ivory">
               <FileUp className="h-4 w-4 text-gold" aria-hidden="true" />
               <span>
-                {uploading ? "Validating & scanning…" : "Upload .txt, .csv, .pdf, or .docx"}
+                {uploading ? "Validating & scanning…" : "Upload .txt, .csv, .pdf, or .docx (Max 4 MB)"}
               </span>
               <input
                 type="file"

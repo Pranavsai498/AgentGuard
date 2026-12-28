@@ -86,15 +86,30 @@ class SecurityHeadersMiddleware:
 class MaxBodySizeMiddleware:
     """Enforce a maximum HTTP request body size for both Content-Length and chunked uploads."""
 
-    def __init__(self, app: ASGIApp, max_body_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_body_bytes: int,
+        upload_max_body_bytes: int | None = None,
+    ) -> None:
         self.app = app
         self.max_body_bytes = max_body_bytes
+        self.upload_max_body_bytes = (
+            upload_max_body_bytes if upload_max_body_bytes is not None else max_body_bytes
+        )
+
+    def _effective_limit(self, scope: Scope) -> int:
+        path = str(scope.get("path", ""))
+        if path.endswith("/customer/sources/upload"):
+            return self.upload_max_body_bytes
+        return self.max_body_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        limit = self._effective_limit(scope)
         content_length_raw = _get_header(scope, b"content-length")
         if content_length_raw is not None:
             stripped_len = content_length_raw.strip()
@@ -107,12 +122,12 @@ class MaxBodySizeMiddleware:
                 )
                 return
             content_length = int(stripped_len)
-            if content_length > self.max_body_bytes:
+            if content_length > limit:
                 await self._send_json_error(
                     send,
                     status_code=413,
                     code="payload_too_large",
-                    message=f"Request body exceeds limit of {self.max_body_bytes} bytes.",
+                    message=f"Request body exceeds limit of {limit} bytes.",
                 )
                 return
 
@@ -131,7 +146,7 @@ class MaxBodySizeMiddleware:
             if message["type"] == "http.request":
                 body = message.get("body", b"")
                 bytes_seen += len(body)
-                if bytes_seen > self.max_body_bytes:
+                if bytes_seen > limit:
                     raise _PayloadTooLargeError
             return message
 
@@ -143,7 +158,7 @@ class MaxBodySizeMiddleware:
                     send,
                     status_code=413,
                     code="payload_too_large",
-                    message=f"Request body exceeds limit of {self.max_body_bytes} bytes.",
+                    message=f"Request body exceeds limit of {limit} bytes.",
                 )
 
     @staticmethod

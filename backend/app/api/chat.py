@@ -328,6 +328,11 @@ def confirm_chat_action(
         )
 
     tier2: Tier2Verifier = request.app.state.tier2_verifier
+    # Atomically claim the pending action and commit before running so concurrent
+    # double-clicks cannot execute the same confirmed action twice.
+    msg.pending_action = {**pa, "status": "executing"}
+    db.commit()
+
     try:
         outcome = execute_confirmed_chat_action(
             db=db,
@@ -342,7 +347,13 @@ def confirm_chat_action(
             mode=settings.app_mode,
         )
     except ValueError as exc:
+        msg.pending_action = {**pa, "status": "pending_confirmation"}
+        db.commit()
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception:
+        msg.pending_action = {**pa, "status": "pending_confirmation"}
+        db.commit()
+        raise
 
     pa["status"] = str(outcome.get("status", "executed"))
     pa["result"] = outcome["detail"]

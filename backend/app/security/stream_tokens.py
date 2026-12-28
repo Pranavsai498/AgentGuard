@@ -31,8 +31,20 @@ class StreamTokenService:
     """Issue and verify short-lived single-purpose SSE tokens (never long-lived JWTs)."""
 
     def __init__(self, secret_bytes: bytes | None = None) -> None:
-        # Process-ephemeral CSPRNG key when no stable secret is supplied.
+        # Use configured shared secret across serverless instances; fall back to CSPRNG locally.
         self._secret = secret_bytes if secret_bytes else secrets.token_bytes(32)
+
+    @classmethod
+    def from_secret_string(cls, secret: str | None) -> StreamTokenService:
+        """Derive a 32-byte HMAC key deterministically from an environment secret."""
+        if not secret or not secret.strip():
+            return cls(None)
+        derived = hmac.new(
+            secret.strip().encode("utf-8"),
+            b"agentguard-stream-token-v1",
+            hashlib.sha256,
+        ).digest()
+        return cls(derived)
 
     def issue(
         self,

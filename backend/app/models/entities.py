@@ -512,6 +512,46 @@ class CustomerInput(Base, TimestampMixin):
     deleted_by_customer: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
+class StoredSource(Base, TimestampMixin):
+    """Server-side persisted uploaded file or fetched URL source scoped to an organization."""
+
+    __tablename__ = "stored_sources"
+    __table_args__ = (
+        CheckConstraint("source_type IN ('file','url')", name="source_type_valid"),
+        CheckConstraint("byte_length >= 0", name="byte_length_non_negative"),
+        Index("ix_stored_sources_org_type_created", "org_id", "source_type", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_by: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("user_profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    workflow_execution_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("workflow_executions.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(String(256), nullable=False)
+    uri: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    detected_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    byte_length: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    raw_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    extracted_text: Mapped[str] = mapped_column(Text, nullable=False)
+    injection_flagged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    injection_styles: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    injection_reasons: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
+    storage_backend: Mapped[str] = mapped_column(
+        String(64), default="local_hash_only", nullable=False
+    )
+    storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
 class RunPlan(Base, TimestampMixin):
     """Validated Planner/Router execution plan for a customer workflow run."""
 
@@ -558,11 +598,11 @@ class UsageQuota(Base, TimestampMixin):
     org_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    runs_per_day: Mapped[int] = mapped_column(Integer, default=1_000_000, nullable=False)
-    tokens_per_run: Mapped[int] = mapped_column(Integer, default=12_000, nullable=False)
-    max_file_bytes: Mapped[int] = mapped_column(Integer, default=2_097_152, nullable=False)
-    max_url_fetches_per_day: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
-    rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    runs_per_day: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
+    tokens_per_run: Mapped[int] = mapped_column(Integer, default=20_000, nullable=False)
+    max_file_bytes: Mapped[int] = mapped_column(Integer, default=4 * 1024 * 1024, nullable=False)
+    max_url_fetches_per_day: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
     usage_date: Mapped[str] = mapped_column(String(10), nullable=False)
     runs_used_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     url_fetches_used_today: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

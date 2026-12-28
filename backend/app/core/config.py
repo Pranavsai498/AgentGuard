@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     rate_limit_default: str = Field(default="60/minute", min_length=3, max_length=32)
     rate_limit_health: str = Field(default="120/minute", min_length=3, max_length=32)
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024, le=10_485_760)
+    max_upload_file_bytes: int = Field(default=4 * 1024 * 1024, ge=1024, le=4 * 1024 * 1024)
+    org_creator_emails_raw: str = Field(default="", alias="ORG_CREATOR_EMAILS")
+    stream_token_secret: SecretStr | None = Field(default=None)
+    trust_proxy_headers: bool = Field(default=False)
 
     # Safety & budget defaults
     default_max_hops: int = Field(default=12, ge=1, le=100)
@@ -97,6 +101,13 @@ class Settings(BaseSettings):
     def cors_allow_origins(self) -> list[str]:
         """Return validated explicit CORS origins."""
         return [o.strip() for o in self.cors_allow_origins_raw.split(",") if o.strip()]
+
+    @property
+    def org_creator_emails(self) -> frozenset[str]:
+        """Return normalized allow-list of emails permitted to create organizations."""
+        return frozenset(
+            e.strip().lower() for e in self.org_creator_emails_raw.split(",") if e.strip()
+        )
 
     @property
     def database_configured(self) -> bool:

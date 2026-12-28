@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 MAX_URL_LENGTH = 2048
 MAX_FETCH_BYTES = 200_000
+MAX_URL_EXTRACTED_CHARS = 16_000
 MAX_REDIRECTS = 3
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 _BLOCKED_HOSTNAMES = frozenset(
@@ -87,19 +88,26 @@ def _is_disallowed_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
     )
 
 
-def validate_public_url(url: str, *, resolve_dns: bool = True) -> str:
-    """Validate that url is public http(s) and does not target local/private/metadata IPs."""
+def _resolve_and_validate_url(
+    url: str, *, resolve_dns: bool = True
+) -> tuple[str, str | None, str, int, str]:
+    """Validate URL once, returning (cleaned_url, pinned_ip, hostname, port, scheme)."""
     cleaned = url.strip()
     if not cleaned or len(cleaned) > MAX_URL_LENGTH:
         raise SsrfBlockedError("URL must be non-empty and at most 2048 characters.")
     if any(ch in cleaned for ch in ("\\", "\r", "\n", "\t", " ")):
         raise SsrfBlockedError("URL contains disallowed control or whitespace characters.")
-    parsed = urlparse(cleaned)
-    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+    try:
+        parsed = urlparse(cleaned)
+        raw_port = parsed.port
+    except ValueError as exc:
+        raise SsrfBlockedError("Invalid URL.") from exc
+    scheme = parsed.scheme.lower()
+    if scheme not in _ALLOWED_SCHEMES:
         raise SsrfBlockedError("Only http and https URLs are permitted.")
     if parsed.username or parsed.password:
         raise SsrfBlockedError("URLs with embedded credentials are forbidden.")
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    port = raw_port if raw_port is not None else (443 if scheme == "https" else 80)
     if port not in {80, 443}:
         raise SsrfBlockedError("Only standard HTTP(S) ports 80 and 443 are permitted.")
     hostname = (parsed.hostname or "").strip().lower().rstrip(".")
@@ -118,18 +126,18 @@ def validate_public_url(url: str, *, resolve_dns: bool = True) -> str:
     if literal_ip is not None:
         if _is_disallowed_ip(literal_ip):
             raise SsrfBlockedError("Private, loopback, or reserved IP addresses are blocked.")
-        return cleaned
+        return cleaned, None, hostname, port, scheme
 
     if resolve_dns:
-        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
         try:
             infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
         except socket.gaierror as exc:
             raise UrlFetchError(f"Could not resolve hostname '{hostname}'.") from exc
         if not infos:
             raise UrlFetchError(f"Hostname '{hostname}' returned no IP addresses.")
+        validated_ips: list[str] = []
         for info in infos:
-            addr_raw = info[4][0]
+            addr_raw = str(info[4][0])
             try:
                 resolved_ip = ipaddress.ip_address(addr_raw)
             except ValueError as exc:
@@ -138,8 +146,38 @@ def validate_public_url(url: str, *, resolve_dns: bool = True) -> str:
                 raise SsrfBlockedError(
                     "URL resolves to a private, loopback, or reserved IP address."
                 )
+            validated_ips.append(str(resolved_ip))
+        return cleaned, validated_ips[0], hostname, port, scheme
 
+    return cleaned, None, hostname, port, scheme
+
+
+def validate_public_url(url: str, *, resolve_dns: bool = True) -> str:
+    """Validate that url is public http(s) and does not target local/private/metadata IPs."""
+    cleaned, _pinned, _host, _port, _scheme = _resolve_and_validate_url(
+        url, resolve_dns=resolve_dns
+    )
     return cleaned
+
+
+def _build_pinned_request(
+    url: str, *, pinned_ip: str | None, hostname: str, port: int, scheme: str
+) -> tuple[str, dict[str, str], dict[str, str]]:
+    """Pin outbound URL to the validated IP while preserving Host header and TLS SNI."""
+    headers = {"User-Agent": "AgentGuard-SafeFetcher/1.0"}
+    extensions: dict[str, str] = {}
+    if pinned_ip is None:
+        return url, headers, extensions
+
+    parsed = urlparse(url)
+    ip_host = f"[{pinned_ip}]" if ":" in pinned_ip else pinned_ip
+    default_port = 443 if scheme == "https" else 80
+    netloc = ip_host if port == default_port else f"{ip_host}:{port}"
+    pinned_url = parsed._replace(netloc=netloc).geturl()
+    headers["Host"] = hostname if port == default_port else f"{hostname}:{port}"
+    if scheme == "https":
+        extensions["sni_hostname"] = hostname
+    return pinned_url, headers, extensions
 
 
 def _extract_readable_text(raw_bytes: bytes, content_type: str) -> str:
@@ -178,7 +216,9 @@ def fetch_url_safely(
     """Fetch a public http(s) URL safely with redirect re-validation and injection scanning."""
     import httpx
 
-    current = validate_public_url(url, resolve_dns=resolve_dns)
+    current, pinned_ip, hostname, port, scheme = _resolve_and_validate_url(
+        url, resolve_dns=resolve_dns
+    )
     timeout = httpx.Timeout(timeout_seconds)
 
     with httpx.Client(
@@ -188,17 +228,27 @@ def fetch_url_safely(
         transport=transport,
     ) as client:
         for _hop in range(max_redirects + 1):
+            req_url, req_headers, req_extensions = _build_pinned_request(
+                current,
+                pinned_ip=pinned_ip,
+                hostname=hostname,
+                port=port,
+                scheme=scheme,
+            )
             with client.stream(
                 "GET",
-                current,
-                headers={"User-Agent": "AgentGuard-SafeFetcher/1.0"},
+                req_url,
+                headers=req_headers,
+                extensions=req_extensions,
             ) as response:
                 if response.status_code in {301, 302, 303, 307, 308}:
                     location = response.headers.get("location")
                     if not location:
                         raise UrlFetchError("Redirect response missing Location header.")
                     next_url = urljoin(current, location)
-                    current = validate_public_url(next_url, resolve_dns=resolve_dns)
+                    current, pinned_ip, hostname, port, scheme = _resolve_and_validate_url(
+                        next_url, resolve_dns=resolve_dns
+                    )
                     continue
                 if response.status_code >= 400:
                     raise UrlFetchError(f"Remote URL returned HTTP {response.status_code}.")
@@ -217,8 +267,13 @@ def fetch_url_safely(
                 raw = b"".join(chunks)
 
                 raw_text = _extract_readable_text(raw, ctype)
-                scan = scan_untrusted_text(raw_text)
-                normalized = unicodedata.normalize("NFKC", raw_text).strip()[:16_000]
+                normalized = unicodedata.normalize("NFKC", raw_text).strip()
+                if len(normalized) > MAX_URL_EXTRACTED_CHARS:
+                    raise UrlFetchError(
+                        "Fetched page is too long to verify completely "
+                        f"(max {MAX_URL_EXTRACTED_CHARS:,} characters)."
+                    )
+                scan = scan_untrusted_text(normalized)
                 return FetchedUrlSource(
                     final_url=current,
                     content_type=ctype,

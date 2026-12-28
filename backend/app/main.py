@@ -93,7 +93,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = session_factory
     app.state.jwt_verifier = jwt_verifier
-    app.state.stream_tokens = StreamTokenService()
+    stream_secret = (
+        resolved_settings.stream_token_secret.get_secret_value()
+        if resolved_settings.stream_token_secret is not None
+        else (
+            resolved_settings.supabase_jwt_secret.get_secret_value()
+            if resolved_settings.supabase_jwt_secret is not None
+            else None
+        )
+    )
+    app.state.stream_tokens = StreamTokenService.from_secret_string(stream_secret)
     app.state.shutdown_event = shutdown_event
     app.state.execution_broker = ExecutionBroker()
     gateway = LiteLLMGateway(resolved_settings, cache=ResponseCache())
@@ -109,7 +118,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Middleware runs LIFO on request: SecurityHeaders -> CORS -> MaxBodySize -> SlowAPI -> Route
     app.add_middleware(SlowAPIMiddleware)
     app.add_middleware(
-        MaxBodySizeMiddleware, max_body_bytes=resolved_settings.max_request_body_bytes
+        MaxBodySizeMiddleware,
+        max_body_bytes=resolved_settings.max_request_body_bytes,
+        upload_max_body_bytes=max(
+            resolved_settings.max_request_body_bytes,
+            resolved_settings.max_upload_file_bytes + 64_000,
+        ),
     )
     app.add_middleware(
         CORSMiddleware,
