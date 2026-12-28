@@ -3,57 +3,51 @@
 **Real-Life Verification, Claim Provenance, and Self-Healing Platform for Multi-Agent AI Systems**
 
 Multi-agent pipelines (`Research -> Analysis -> Verification -> Report`) fail when one agent's
-mistake, numeric drift, unsupported claim, or prompt-injected source spreads into the final answer.
-AgentGuard verifies outputs against **your real sources** — with **zero forced faults** — and
-repairs only real problems:
+mistake, unit/scale drift, wrong date, unsupported claim, or prompt-injected source spreads into
+the final answer. AgentGuard verifies outputs against **your real sources** — customer runs **never**
+inject faults — and repairs only grounded mistakes:
 
-`PLAN -> RUN -> EXTRACT -> VERIFY (T1 + T2) -> RE-GROUND & HEAL -> REVIEW -> AUDIT`
+`PLAN -> HANDOFF -> EXTRACT & CLAIM MAP -> VERIFY (T1 + T2) -> REAL REPAIR & RERUN -> REVIEW -> AUDIT`
 
-## Architecture
+## How AgentGuard Actually Executes
 
-```mermaid
-flowchart LR
-    UI["React + Vite + TS Dashboard<br/>(5 Customer + 4 Lab Views)"]
-    subgraph API["FastAPI Backend (Python 3.12, Windows-Friendly)"]
-        MW["Security Middleware<br/>(CSP, Headers, CORS Allow-List,<br/>413 Limit, slowapi 429, Redacted Logs)"]
-        Auth["Supabase JWT + DB RBAC<br/>(customer / admin / analyst / viewer)"]
-        Ingest["Safe Ingestion & SSRF Guard<br/>(txt/csv/pdf/docx + URL validation)"]
-        Plan["Dynamic Planner & LangGraph<br/>(Linear / Star / Mesh)"]
-        Scan["Pre-NFKC Injection Scanner<br/>+ Noise-Filtered Claim Extractor"]
-        DAG["Claim Provenance DAG<br/>(NetworkX + beta_laplace_v1 Trust)"]
-        T1["Tier 1 Gate (0 LLM)<br/>(Focused MiniLM + DeBERTa + Rules)"]
-        T2["Tier 2 Gate (Flagged Only)<br/>(Cross-Provider or Single-Key Opt-In)"]
-        Fix["7-Step Fix Ladder + HITL Approval<br/>(Re-ground, Soften, Rollback, Barrier)"]
-        Chat["Ask AI Chat<br/>(Deterministic Retrieval + Citations)"]
-        Audit["SHA-256 Hash-Chained Audit Log<br/>(Append-Only + Verify Integrity)"]
-    end
-    DB[("Supabase PostgreSQL + RLS<br/>(21 App Tables, Immutable Audit Trigger)")]
-    LLM["LiteLLM Gateway<br/>(Gemini 3.5 Flash Lite / Flash)"]
-
-    UI --> MW --> Auth --> Ingest --> Plan
-    Plan --> Scan --> DAG --> T1
-    T1 -->|"Flagged"| T2
-    T1 -->|"Verified"| Fix
-    T2 -->|"Rejected / Uncertain"| Fix
-    Fix --> Chat --> Audit --> DB
-    DAG --> DB
-    Plan -.->|"LIVE Mode"| LLM
-    T2 -.->|"LIVE Mode"| LLM
-```
+- **Customer pipeline (`backend/app/services/customer_runner.py`):** runs a direct sequential
+  handoff loop in both `MOCK` and `LIVE` mode. Every agent receives the task, raw sources, and
+  all upstream agents' outputs + `[claim_id] statement` wrapped inside `<<<UNTRUSTED_DATA ...>>>`.
+  DAG edges in `ClaimDependency` come strictly from validated `upstream_claim_ids` and
+  `evidence_ids` (no cycles, no cross-run IDs, no `prior[:2]` fallback).
+- **Lab orchestration (`backend/app/agents/orchestrator.py`):** compiles and invokes a
+  `langgraph.graph.StateGraph(PipelineState)` with `linear`, `star`, and `mesh` edge metadata.
+- **Fact Checking (`backend/app/services/structured_fact_check.py`, `tier1_verifier.py`):**
+  matches claims against source sentences and checks metric name, scaled value + unit
+  (`K`, `M`, `B`, `%`, `₹`, `lakh`, `crore`, currency), reporting period, normalized date, and
+  named person/product. Loose midpoint/ratio guesses are removed; derived values pass **only** when
+  an explicit formula with grounded source inputs is written.
+- **Real Repair (`backend/app/services/fix_ladder.py`):** corrects grounded faults from the exact
+  source sentence, genuinely re-executes **only** descendant agents in topological order
+  (`attempt_number >= 2` rows in `agent_executions`), emits `rerun_step` only when an agent really
+  runs, softens unsupported claims, and marks failed re-verification `"Could not verify"` for
+  human review. Clicking **Reject** on a repaired claim restores the original pre-repair text and
+  marks it unverified (`rejected`).
+- **Lab-Only Fault Injector (`backend/app/services/lab_fault_injector.py`):** restricted to
+  `admin`/`analyst` on `POST /orgs/{org_id}/demo/split-screen` (`403` for `customer`, `viewer`, and
+  unauthenticated preview). Supports `wrong_number`, `wrong_date`, `unsupported_claim`,
+  `contradiction`, and `hidden_instruction`. Never imported by customer code.
 
 ## Navigation Overview
 
-- **Customer Mode (5 views, accessible to `customer` and admin/lab accounts):**
+- **Customer Mode (5 views):**
   - **New Task** (`/workspace`) — submit a real task with pasted notes, files (`.txt`, `.csv`, `.pdf`, `.docx`), or public URLs.
-  - **Past Runs** (`/my-runs`) — view history, open answers with inline **Human Approval Needed** (**Approve** / **Reject**), or cascade-delete runs (audit log preserved).
+  - **Past Runs** (`/my-runs` + `/my-runs/:executionId`) — plain verdicts, claim vs matched source sentence side-by-side, repair before/after diff, **Accept / Reject & Restore Original**, and cascade delete (audit log preserved).
   - **Issues & Fixes** (`/incidents`) — DAG-grounded incident reports for real detected mistakes only.
-  - **Ask AI** (`/ask`) — grounded, deterministic Q&A citing exact claim IDs (plus confirmation-gated actions).
-  - **Limits & Stats** (`/usage`) — live quotas (daily runs unlimited by default) and real customer telemetry.
-- **Lab / Admin Mode (4 views, hidden and `403`-blocked for `customer` accounts):**
-  - **Live Demo** (`/`) — real source-draft verification & re-healing comparison (no fault injection), real DB totals, recent events, and Admin Replay Showcase.
-  - **Claim Map** (`/provenance-dag`) — interactive React Flow DAG of real claims, evidence, trust scores, and `nx.descendants` blast radius.
+  - **Ask AI** (`/ask`) — direct Gemini LLM in `LIVE` mode grounded with the internal AgentGuard KB and recent org runs; deterministic safe fallback in `MOCK` mode.
+  - **Profile** (`/profile`; `/usage` redirects here) — account info, token totals, and real telemetry.
+- **Lab / Admin Mode (5 views, hidden and `403`-blocked for `customer` accounts):**
+  - **Live Demo** (`/`) — runs the real 4-agent pipeline twice (**Unprotected** vs **AgentGuard**) on identical inputs, topology (`linear`/`star`/`mesh`), and optional Admin/Analyst simulated fault (`LAB / SIMULATED MISTAKE`).
+  - **Past Runs** (`/lab-runs`) — lab-only execution history (`?lab_only=true`) with delete option.
+  - **Claim Map** (`/provenance-dag`) — interactive React Flow DAG of validated claims, evidence, trust scores, and `nx.descendants` blast radius.
   - **Security Log** (`/audit-logs`) — tamper-evident SHA-256 hash-chained log with one-click **Verify Integrity**.
-  - **Safety Limits** (`/settings`) — active mode, verifier independence, kill switch, caps (`Secrets Exposed: False`).
+  - **Safety Limits** (`/settings`) — active mode, verifier independence, Tier 1 ML status, kill switch, and caps (`Secrets Exposed: False`).
 
 ## Quick Start (Windows PowerShell)
 
@@ -62,12 +56,6 @@ flowchart LR
 ```powershell
 Set-Location C:\Users\saipr\Downloads\AgentGuard
 .\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 2
-```
-
-For backend auto-reload scoped only to `backend/`:
-
-```powershell
-.\.venv\Scripts\uvicorn.exe app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload --reload-dir backend --timeout-graceful-shutdown 2
 ```
 
 - API Health: `http://127.0.0.1:8000/health`
@@ -86,14 +74,12 @@ npm run dev
 
 ### 3. Configuration (Single Root `.env`)
 
-Backend settings load strictly from the canonical root `.env` (no duplicate `backend/.env` needed):
-
 ```powershell
 Copy-Item .env.example .env
 Copy-Item frontend\.env.example frontend\.env
 ```
 
-- **`MOCK` mode (default in `.env.example`, zero external calls):** `APP_MODE=MOCK`, `LOCAL_ONLY_MODE=true`.
+- **`MOCK` mode (zero external calls):** `APP_MODE=MOCK`, `LOCAL_ONLY_MODE=true`.
 - **`LIVE` mode with a single Gemini key:**
   ```ini
   APP_MODE=LIVE
@@ -101,34 +87,44 @@ Copy-Item frontend\.env.example frontend\.env
   LLM_DEFAULT_PROVIDER=gemini
   LLM_DEFAULT_MODEL=gemini/gemini-3.5-flash-lite
   LLM_VERIFIER_PROVIDER=gemini
-  LLM_VERIFIER_MODEL=gemini/gemini-3.5-flash
+  LLM_VERIFIER_MODEL=gemini/gemini-3.1-flash-lite
   ALLOW_SAME_PROVIDER_VERIFIER=true
   GEMINI_API_KEY=<your-gemini-key>
   ```
-  *Honesty note:* single-key mode uses two different Gemini models (`flash-lite` producer, `flash` verifier) and tags every Tier 2 check `same_provider_single_key` because same-provider checks are weaker independence than cross-provider. For full cross-provider independence, set `ALLOW_SAME_PROVIDER_VERIFIER=false` and configure a second provider key (`OPENAI_API_KEY` or `ANTHROPIC_API_KEY`).
+  *Honesty note:* single-key mode shares the Gemini provider between producer and verifier
+  (weaker independence than cross-provider). For full cross-provider independence, set
+  `ALLOW_SAME_PROVIDER_VERIFIER=false` and configure a second provider key.
 
-### 4. Tests, Linters, Security Scans & Build
+### 4. Benchmark, Tests, Linters, Security & Build
 
 ```powershell
-.\.venv\Scripts\ruff.exe check --config backend\pyproject.toml backend tests
-.\.venv\Scripts\ruff.exe format --check --config backend\pyproject.toml backend tests
+.\.venv\Scripts\python.exe scripts\run_benchmark.py --mode MOCK
+.\.venv\Scripts\ruff.exe check --config backend\pyproject.toml backend tests scripts
+.\.venv\Scripts\ruff.exe format --check --config backend\pyproject.toml backend tests scripts
 .\.venv\Scripts\mypy.exe --config-file backend\pyproject.toml backend\app backend\alembic tests
 .\.venv\Scripts\bandit.exe -c backend\pyproject.toml -r backend\app backend\alembic
-.\.venv\Scripts\pip-audit.exe --local --skip-editable
 .\.venv\Scripts\pytest.exe -c backend\pyproject.toml tests
 
 Set-Location frontend
 npm run lint
+npx vitest run
 npm run build
-npm audit --audit-level=high
 ```
+
+## Measured Benchmark Snapshot (`experiments/benchmark_summary.md`)
+
+- **MOCK mode (16 cases: 6 clean, 10 faulted; stub ML, real `execute_customer_run`):**
+  - Unprotected: `0.0%` catch (`0/10`), `0.0%` false alarm (`0/6`), `0.0%` repaired, avg `3.2` affected steps.
+  - 3x Majority Vote: `40.0%` catch (`4/10`), `0.0%` false alarm (`0/6`), `0.0%` repaired, avg `4.0` affected steps.
+  - AgentGuard: `100.0%` catch (`10/10`), `0.0%` false alarm (`0/6`), `60.0%` repaired (`6/10`), avg `2.2` affected steps.
+  - The 4 non-repaired cases (`2` `unsupported_claim`, `2` `hidden_instruction`) were **detected** and honestly ended `provisional` instead of inventing facts or ignoring poisoned sources.
 
 ## Honest Limitations
 
-- **Single-key Tier 2:** when `ALLOW_SAME_PROVIDER_VERIFIER=true`, producer and verifier share the Gemini provider (explicitly disclosed on every Tier 2 record and on **Safety Limits**).
-- **Tier 1 CPU latency:** `all-MiniLM-L6-v2` + `nli-deberta-v3-small` on CPU runs ~`100–350 ms`/claim warm (above the original `50 ms` target), plus cold model warmup on the first check.
-- **Ask AI chat scope:** `chat_service.py` uses deterministic retrieval and keyword matching grounded strictly in stored org run data (no LLM synthesis even in `LIVE` mode), ensuring zero hallucinated citations.
-- **Fix Ladder Step 5:** `alternate_model` currently records the queued verifier model for Step 6 verification rather than making a separate duplicate LLM call.
-- **Supabase WAN latency:** remote PostgreSQL queries add ~`1 s` round-trip latency depending on region.
+- **Same-provider single-key Tier 2:** when `ALLOW_SAME_PROVIDER_VERIFIER=true`, producer and verifier share the Gemini provider (disclosed on every Tier 2 check and on **Safety Limits**).
+- **Tier 1 ML availability & latency:** rules-only Tier 1 (without CPU ML) measured median **`0.451 ms`**, p95 **`0.744 ms`** (`118` checks in `experiments/benchmark_mock.json`). On lean Vercel builds (`ENABLE_TIER1_ML=false` / optional `[ml]` extra omitted), Tier 1 runs rules-only and flags `ml_backend_unavailable` honestly. With local CPU `all-MiniLM-L6-v2` + `nli-deberta-v3-small`, warm latency is ~`200–464 ms`/claim (above `50 ms`).
+- **Topology execution distinction:** `orchestrator.py` uses `langgraph.graph.StateGraph` with `linear`/`star`/`mesh` edge metadata; `customer_runner.py` executes a direct sequential handoff loop with validated claim-map edges.
+- **Fix Ladder Step 5:** queues the alternate verifier model for Step 6 verification instead of making a duplicate LLM call in Step 5.
+- **Supabase WAN latency:** remote PostgreSQL round-trips add latency depending on region.
 
-See [SECURITY.md](SECURITY.md), [docs/SECURITY_REPORT.md](docs/SECURITY_REPORT.md), [docs/STATUS.md](docs/STATUS.md), [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md), and [docs/CUSTOMER_DEMO_SCRIPT.md](docs/CUSTOMER_DEMO_SCRIPT.md).
+See [SECURITY.md](SECURITY.md), [docs/STATUS.md](docs/STATUS.md), [docs/PLAN_FIX.md](docs/PLAN_FIX.md), and [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).

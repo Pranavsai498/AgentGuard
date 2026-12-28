@@ -1,0 +1,89 @@
+{
+  "mode": "LIVE",
+  "ml_backend": "stub_ml_mock_only",
+  "timestamp_utc": "2026-12-28T07:15:20.521241+00:00",
+  "total_cases": 1,
+  "clean_cases": 0,
+  "fault_cases": 1,
+  "same_provider_verifier": true,
+  "tier1_latency_ms": {
+    "samples": 5.0,
+    "min_ms": 0.579,
+    "median_ms": 0.978,
+    "mean_ms": 0.872,
+    "p95_ms": 1.064
+  },
+  "summary": {
+    "unprotected": {
+      "catch_rate": 0.0,
+      "caught": 0,
+      "fault_total": 1,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 0,
+      "repair_success_rate": 0.0,
+      "repaired": 0,
+      "avg_affected_steps": 3,
+      "total_tokens": 2345,
+      "avg_latency_ms": 21090.59
+    },
+    "majority_vote_3x": {
+      "catch_rate": 1.0,
+      "caught": 1,
+      "fault_total": 1,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 0,
+      "repair_success_rate": 0.0,
+      "repaired": 0,
+      "avg_affected_steps": 4,
+      "total_tokens": 7079,
+      "avg_latency_ms": 13678.91
+    },
+    "agentguard": {
+      "catch_rate": 1.0,
+      "caught": 1,
+      "fault_total": 1,
+      "false_alarm_rate": 0.0,
+      "false_alarms": 0,
+      "clean_total": 0,
+      "repair_success_rate": 1.0,
+      "repaired": 1,
+      "avg_affected_steps": 1,
+      "total_tokens": 4397,
+      "avg_latency_ms": 16306.44
+    }
+  },
+  "misses_and_false_alarms": [],
+  "cases": [
+    {
+      "case_id": "fault-num-1",
+      "topology": "linear",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 3,
+        "tokens": 2345,
+        "latency_ms": 21090.59
+      },
+      "majority_vote_3x": {
+        "detected": true,
+        "repaired": false,
+        "affected_steps": 4,
+        "tokens": 7079,
+        "latency_ms": 13678.91
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4397,
+        "latency_ms": 16306.44,
+        "error": null
+      }
+    }
+  ]
+}

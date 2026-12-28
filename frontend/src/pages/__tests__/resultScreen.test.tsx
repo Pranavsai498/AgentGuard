@@ -158,7 +158,7 @@ describe("CustomerRunDetailPage (Result Screen for People)", () => {
 
     // Non-verified section header must NOT use text-success styling.
     const heading = screen.getByText(/Fact-by-Fact Verification/i).parentElement;
-    expect(heading?.innerHTML).not.toContain("text-success");
+    expect(heading?.querySelector(".text-success")).toBeNull();
 
     // Clicking Reject & Restore Original triggers reject API on root claim.
     fireEvent.click(screen.getByRole("button", { name: /Reject & Restore Original/i }));

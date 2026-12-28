@@ -1,20 +1,19 @@
 # AgentGuard Project Status
 
-Last updated: **Phase 14 — Agent Ring Live View, Design System Refresh, Profile, Lab-Only Past Runs & Direct Ask AI**
+Last updated: **Core Fix & Hackathon Readiness (Items 1–8)**
 
 ## Current Architecture Snapshot
 
 - **5 Customer views:** `New Task` (`/workspace`), `Past Runs` (`/my-runs` + `/my-runs/:executionId`), `Issues & Fixes` (`/incidents`), `Ask AI` (`/ask`), `Profile` (`/profile`; `/usage` redirects to `/profile`).
 - **5 Lab/Admin views:** `Live Demo` (`/`), `Past Runs` (`/lab-runs`, lab-only), `Claim Map` (`/provenance-dag`), `Security Log` (`/audit-logs`), `Safety Limits` (`/settings`).
-- **Removed features & files (per explicit user requests):**
-  - Intentional fault injection removed across UI, API, services, scripts, and tests (`AdversarialTestingPage.tsx`, `api/adversarial.py`, `services/adversarial_runner.py`, `services/fault_injector.py`, `scripts/*`, `tests/test_phase4.py`, opt-in test-run toggles).
-  - **Fact Checks** page removed (`VerificationCenterPage.tsx`, `/verification` route, sidebar entry, unused client helpers). Human approval now lives directly on each run's output page (`/my-runs/:executionId`).
-  - Deployment files removed (`.dockerignore`, `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`).
-  - Redundant duplicate `backend/.env` removed (backend now loads canonical root `.env`).
-  - **Benchmarks**, **Auto-Recovery**, **Run an Agent**, and **Pipelines** Lab pages removed (`TelemetryPage.tsx`, `RecoveryCenterPage.tsx`, `PlaygroundPage.tsx`, `WorkflowsPage.tsx`), along with `experiments/`, `/telemetry/benchmark`, `backend/app/services/metrics.py`, and unused frontend API helpers/types.
-  - Vite `manualChunks` configured (`vendor-react`, `vendor-supabase`) to eliminate the `>500 kB` chunk warning.
-  - Empty `scripts/` directory removed.
-  - Dead unused TypeScript types removed from `frontend/src/types/api.ts`.
+- **Core Fix & Hackathon Readiness commits:**
+  - **Item 1 — Real Agent Handoffs (`46c00a0`):** every step in `customer_runner.py` receives task, sources, and all upstream outputs + `[claim_id] statement` inside `<<<UNTRUSTED_DATA ...>>>` in both `MOCK` and `LIVE` modes.
+  - **Item 2 — Validated Claim Map (`46c00a0`):** `ClaimDependency` edges come strictly from validated `upstream_claim_ids` + `evidence_ids` (no cycles, no cross-run IDs, no `prior[:2]` fallback).
+  - **Item 3 — Strict Fact Checking (`1b8690c`):** `structured_fact_check.py` checks metric name, unit/scale (`K/M/B/%/₹/lakh/crore`), currency, period, normalized date, and named person/product; derived numbers require explicit formula with grounded inputs.
+  - **Item 4 — Real Downstream Repair (`dfc323a`):** `fix_ladder.py` + `customer_runner.py` genuinely re-execute only descendant agents (`attempt_number >= 2`), emit `rerun_step` only on real runs, preserve pre-repair originals for Reject rollback, and mark failed re-verify `"Could not verify"`.
+  - **Item 5 — Lab-Only Fault Injector & Benchmark (`ad59241`):** `lab_fault_injector.py` restricted to `admin`/`analyst` (`403` for `customer`/`viewer`/unauthenticated preview); Live Demo runs real unprotected vs AgentGuard pipelines; `scripts/run_benchmark.py` wrote real `experiments/benchmark_mock.json` + `experiments/benchmark_summary.md` (`10/10` catch, `0/6` false alarms, `6/10` repaired, `4` honest provisional misses listed).
+  - **Item 6 — Result Screen for People (`6de788d`):** plain verdicts, claim vs matched source sentence side-by-side, repair before/after diff, `Reject & Restore Original` backend rollback, zero green ticks on non-verified states, keyboard focus + responsive stacking.
+  - **Item 7 & 8 — Honest Docs & 3-Min Demo Script:** `README.md`, `docs/PLAN_FIX.md`, `docs/DEMO_SCRIPT.md`, and `SettingsPage.tsx` updated with real numbers, `StateGraph` vs sequential runner distinction, same-provider verifier disclosure, and ML-unavailable disclosure.
 
 ## Feature & Security Status
 

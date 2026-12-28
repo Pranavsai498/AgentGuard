@@ -51,8 +51,16 @@ export function SettingsPage({ health }: SettingsPageProps) {
         [
           "Verifier Independence",
           settings.allow_same_provider_verifier
-            ? "Single-Key (Same Provider, Different Model)"
+            ? "Single-Key (Same Provider, Different Model — weaker independence)"
             : "Cross-Provider Independent",
+        ],
+        [
+          "Tier 1 ML Status",
+          settings.enable_tier1_ml
+            ? settings.tier1_ml_loaded
+              ? "Enabled & Loaded (MiniLM + DeBERTa CPU)"
+              : "Enabled (warming up or unavailable — rules-only fallback active)"
+            : "Disabled (rules-only mode; ML unavailable)",
         ],
         ["LLM Key Configured", settings.llm_key_configured ? "Yes (hidden)" : "No"],
         ["Database Configured", settings.database_configured ? "Yes (hidden)" : "No"],
@@ -93,6 +101,34 @@ export function SettingsPage({ health }: SettingsPageProps) {
           Secrets Exposed: False
         </span>
       </section>
+
+      {settings?.allow_same_provider_verifier ||
+      settings?.enable_tier1_ml === false ||
+      (settings && !settings.tier1_ml_loaded) ? (
+        <section
+          aria-label="Honest System Disclosures"
+          className="rounded-xl border border-warning/45 bg-warning/10 p-4 text-xs text-ivory"
+        >
+          <div className="font-heading text-xs font-semibold tracking-[0.06em] text-warning uppercase">
+            Active Disclosures
+          </div>
+          <ul className="mt-1.5 list-disc space-y-1 pl-5 text-text-secondary">
+            {settings.allow_same_provider_verifier ? (
+              <li>
+                Producer and Tier 2 verifier share the same provider ({settings.llm_default_provider}
+                ) using different models — weaker independence than cross-provider verification.
+              </li>
+            ) : null}
+            {settings.enable_tier1_ml === false || !settings.tier1_ml_loaded ? (
+              <li>
+                Local Tier 1 ML models (MiniLM + DeBERTa) are currently unavailable or disabled;
+                Tier 1 is running deterministic unit/metric/period/date/entity rules only and flags{" "}
+                <code>ml_backend_unavailable</code> honestly.
+              </li>
+            ) : null}
+          </ul>
+        </section>
+      ) : null}
 
       {entries.length === 0 ? (
         <EmptyState

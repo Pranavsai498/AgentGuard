@@ -789,7 +789,11 @@ def _execute_customer_run_inner(
             )
 
         if extra_evidence_hook is not None:
-            step_text = extra_evidence_hook(step=step, step_text=step_text, sources=sources)
+            mutated_text = extra_evidence_hook(step=step, step_text=step_text, sources=sources)
+            if mutated_text != step_text:
+                step_text = mutated_text
+                # Re-extract claims from the mutated output so stale LLM JSON cannot hide a fault.
+                declared_step_claims = []
 
         step_latency = round((time.perf_counter() - step_t0) * 1000.0, 3)
         total_tokens += step_tokens

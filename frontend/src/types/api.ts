@@ -249,6 +249,8 @@ export interface SafeSettingsResponse {
   llm_verifier_provider: string;
   llm_verifier_model: string;
   allow_same_provider_verifier?: boolean;
+  enable_tier1_ml?: boolean;
+  tier1_ml_loaded?: boolean;
   llm_key_configured: boolean;
   database_configured: boolean;
   auth_configured: boolean;

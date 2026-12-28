@@ -504,9 +504,13 @@ def _run_suite(
             "repaired": rep,
             "avg_affected_steps": round(
                 statistics.mean(r[system]["affected_steps"] for r in fault_recs), 2
-            ),
+            )
+            if fault_recs
+            else 0.0,
             "total_tokens": sum(r[system]["tokens"] for r in records),
-            "avg_latency_ms": round(statistics.mean(r[system]["latency_ms"] for r in records), 2),
+            "avg_latency_ms": round(statistics.mean(r[system]["latency_ms"] for r in records), 2)
+            if records
+            else 0.0,
         }
 
     t1_stats: dict[str, float] = {}
@@ -611,7 +615,11 @@ def main() -> int:
 
     live_res: dict[str, Any] | None = None
     if args.mode == "LIVE":
-        subset = BENCHMARK_CASES[: max(1, min(len(BENCHMARK_CASES), args.live_limit))]
+        # Pick fault-num-1 first when live-limit=1 so the LIVE smoke tests detection + repair.
+        ordered_live = [c for c in BENCHMARK_CASES if c.case_id == "fault-num-1"] + [
+            c for c in BENCHMARK_CASES if c.case_id != "fault-num-1"
+        ]
+        subset = tuple(ordered_live[: max(1, min(len(ordered_live), args.live_limit))])
         live_res = _run_suite(
             mode=RuntimeMode.LIVE,
             cases=subset,

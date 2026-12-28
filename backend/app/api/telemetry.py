@@ -129,6 +129,8 @@ class SafeSettingsResponse(BaseModel):
     llm_verifier_provider: str
     llm_verifier_model: str
     allow_same_provider_verifier: bool = False
+    enable_tier1_ml: bool = True
+    tier1_ml_loaded: bool = False
     llm_key_configured: bool
     database_configured: bool
     auth_configured: bool
@@ -826,6 +828,8 @@ def get_safe_settings(
     """Return active non-secret config; never exposes API keys, JWT secrets, or DB DSNs."""
     del principal
     s: Settings = request.app.state.settings
+    t1_verifier: Tier1Verifier | None = getattr(request.app.state, "tier1_verifier", None)
+    ml_loaded = bool(t1_verifier is not None and getattr(t1_verifier._ml, "_available", False))
     return SafeSettingsResponse(
         app_name=s.app_name,
         app_version=s.app_version,
@@ -838,6 +842,8 @@ def get_safe_settings(
         llm_verifier_provider=s.llm_verifier_provider,
         llm_verifier_model=s.llm_verifier_model,
         allow_same_provider_verifier=s.allow_same_provider_verifier,
+        enable_tier1_ml=s.enable_tier1_ml,
+        tier1_ml_loaded=ml_loaded,
         llm_key_configured=s.llm_key_configured,
         database_configured=s.database_configured,
         auth_configured=s.auth_configured,

@@ -5,7 +5,7 @@ Created from direct codebase inspection before modifying code. Built strictly in
 ## Findings From Inspection
 
 1. **Item 1 — Agent Handoffs (`backend/app/services/customer_runner.py`, `backend/app/agents/orchestrator.py`)**
-   - `orchestrator.py` already passes structured outputs across agents, but builds a linear sequence without `langgraph.graph.StateGraph`.
+   - `orchestrator.py` already passes structured outputs across agents using `langgraph.graph.StateGraph(PipelineState)` (note: `customer_runner.py` uses a direct Python loop, not `StateGraph`).
    - `customer_runner.py` currently passes only the immediately preceding step's text in `LIVE` mode (uncommitted edit from prior turn), and `_execute_mock_step` rebuilds text from raw `sources` instead of from upstream agent outputs and claims.
    - Gap: both `MOCK` and `LIVE` steps must receive the task, raw sources, and **all upstream agents' outputs + claims** wrapped inside `<<<UNTRUSTED_DATA ...>>>`. The final `report` step must synthesize from upstream work (and visibly change when an upstream agent's output changes).
 
