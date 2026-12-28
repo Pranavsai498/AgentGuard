@@ -45,19 +45,24 @@ Open `http://127.0.0.1:5173` (signed in as `admin` or `analyst`).
 
 ## 1:15 – 1:45 | Measured Benchmark Numbers (`experiments/benchmark_summary.md`)
 
-Show the raw output of `.\.venv\Scripts\python.exe scripts\run_benchmark.py --mode MOCK`
-(16 cases: 6 clean, 10 faulted across all 5 fault types):
+Run with **real** `sentence-transformers/all-MiniLM-L6-v2` + `cross-encoder/nli-deberta-v3-small` on CPU
+(fails loudly if models cannot load): `.\.venv\Scripts\python.exe scripts\run_benchmark.py --mode MOCK`
+
+**MOCK Mode (`hf_cpu_real`, `32/32` cases: `12` clean, `20` faulted across all 5 fault types):**
 
 | System | Catch Rate | False Alarm Rate | Repair Success | Avg Affected Steps |
 |---|---:|---:|---:|---:|
-| Unprotected | `0.0%` (0/10) | `0.0%` (0/6) | `0.0%` (0/10) | `3.2` |
-| 3x Majority Vote | `40.0%` (4/10) | `0.0%` (0/6) | `0.0%` (0/10) | `4.0` |
-| AgentGuard | `100.0%` (10/10) | `0.0%` (0/6) | `60.0%` (6/10) | `2.2` |
+| Unprotected | `0.0%` (0/20) | `0.0%` (0/12) | `0.0%` (0/20) | `3.2` |
+| 3x Majority Vote | `40.0%` (8/20) | `0.0%` (0/12) | `0.0%` (0/20) | `4.0` |
+| AgentGuard | `100.0%` (20/20) | `0.0%` (0/12) | `100.0%` (20/20) | `1.8` |
 
-- Rules-only Tier 1 median latency: **`0.451 ms`**, p95 **`0.744 ms`** (`118` checks).
-- Note the `4` non-repaired cases (`2` `unsupported_claim`, `2` `hidden_instruction`): AgentGuard
-  caught all `4` and escalated them as **`provisional`** rather than guessing or trusting a
-  poisoned source.
+- Real Tier 1 CPU latency (`184` checks): median **`113.544 ms`**, mean **`118.619 ms`**, p95 **`158.806 ms`** (cold load: `23.4 s`).
+- Unsupported claims and hidden instructions are now **removed**, affected agents re-run, remaining facts re-verified, and removed text disclosed explicitly.
+
+**LIVE Mode — Gemini (`hf_cpu_real`, `32/32` attempted: `12` clean, `20` faulted, `--live-only-agentguard`):**
+- Real Tier 1 CPU latency (`106` checks): median **`236.184 ms`**, p95 **`296.178 ms`** (cold load: `15.5 s`).
+- Raw across all 32 attempts (incl. provider/timeout errors): `50.0%` catch/repair (`10/20`), `8.3%` false alarm (`1/12`, `clean-retention`), `11` Gemini `ServiceUnavailableError`/`APIConnectionError`/`90s` timeout errors (including all `4` `hidden_instruction` cases).
+- Completed without provider error (`21/32`: `11` clean, `10` faulted): **`10/10` caught & repaired (`0` missed faults)**, **`1/11` false alarm (`9.1%`)**.
 
 ## 1:45 – 2:15 | Honest Limits
 

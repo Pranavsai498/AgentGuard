@@ -116,10 +116,24 @@ _METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "operating_income",
         re.compile(r"\b(?:operating\s+income|operating\s+profit|ebitda|ebit)\b", re.I),
     ),
-    ("gross_margin", re.compile(r"\b(?:gross\s+margin|operating\s+margin|net\s+margin)\b", re.I)),
+    ("gross_margin", re.compile(r"\bgross\s+margin\b", re.I)),
+    ("operating_margin", re.compile(r"\boperating\s+margin\b", re.I)),
+    ("net_margin", re.compile(r"\bnet\s+margin\b", re.I)),
+    (
+        "growth",
+        re.compile(
+            r"\b(?:yoy(?:\s+growth)?|mom(?:\s+growth)?|qoq(?:\s+growth)?|"
+            r"year-over-year(?:\s+growth)?|growth(?:\s+rate)?)\b",
+            re.I,
+        ),
+    ),
     (
         "marketing",
         re.compile(r"\b(?:marketing(?:\s+spend|\s+cost|\s+expense)?|ad\s+spend)\b", re.I),
+    ),
+    (
+        "expenses",
+        re.compile(r"\b(?:operating\s+expenses?|opex|expenses?)\b", re.I),
     ),
     ("revenue", re.compile(r"\b(?:revenue|sales|top\s+line|turnover)\b", re.I)),
     (
@@ -131,18 +145,27 @@ _METRIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("valuation", re.compile(r"\b(?:valuation|series\s+[a-d]\s+valuation)\b", re.I)),
     ("cash", re.compile(r"\b(?:cash(?:\s+balance|\s+on\s+hand)?)\b", re.I)),
     ("guidance", re.compile(r"\b(?:guidance|forecast)\b", re.I)),
+    ("headcount", re.compile(r"\b(?:employees?|headcount|staff)\b", re.I)),
+    ("recurring_rev", re.compile(r"\b(?:arr|mrr|acv|arpu)\b", re.I)),
+    ("debt", re.compile(r"\b(?:debt|borrowings?)\b", re.I)),
+    ("tax", re.compile(r"\btax(?:es)?\b", re.I)),
 )
 
-_INCOMPATIBLE_METRICS: frozenset[frozenset[str]] = frozenset(
+# Two distinct named metrics conflict BY DEFAULT unless listed here as compatible.
+_COMPATIBLE_METRIC_PAIRS: frozenset[frozenset[str]] = frozenset(
     {
-        frozenset({"net_profit", "marketing"}),
-        frozenset({"net_profit", "revenue"}),
-        frozenset({"revenue", "marketing"}),
-        frozenset({"operating_income", "marketing"}),
-        frozenset({"gross_margin", "revenue"}),
-        frozenset({"churn", "retention"}),
+        frozenset({"revenue", "guidance"}),
+        frozenset({"revenue", "recurring_rev"}),
     }
 )
+
+_PRIOR_MARKER_RE = re.compile(
+    r"\b(?:prior|previous|last|earlier|preceding|former)\s+"
+    r"(?:quarter|year|month|period|fy|q[1-4]|20\d{2})\b",
+    re.IGNORECASE,
+)
+_GUIDANCE_MARKER_RE = re.compile(r"\b(?:guidance|forecast|projected|outlook)\b", re.IGNORECASE)
+_CLAUSE_SEP_RE = re.compile(r";|\band\b|\bwhile\b|\bwhereas\b|(?<!\d),(?!\d{3}\b)", re.IGNORECASE)
 
 _TITLE_NAME_RE = re.compile(
     r"\b(?:CFO|CEO|CTO|COO|CMO|VP|President|Founder|Director|Chair(?:man|person)?)\s+"
@@ -335,6 +358,25 @@ def _extract_metrics(text: str) -> set[str]:
     return {name for name, pat in _METRIC_PATTERNS if pat.search(text)}
 
 
+def _metrics_for_quantity(text: str, q: ScaledQuantity) -> set[str]:
+    """Bind each quantity strictly to its local sub-clause metric (never sentence-bleed)."""
+    left_bound = 0
+    for m in _CLAUSE_SEP_RE.finditer(text, 0, q.span[0]):
+        left_bound = m.end()
+    right_bound = len(text)
+    m_right = _CLAUSE_SEP_RE.search(text, q.span[1])
+    if m_right is not None:
+        right_bound = m_right.start()
+    local_seg = text[left_bound:right_bound].strip()
+    local_metrics = _extract_metrics(local_seg)
+    if not local_metrics:
+        local_metrics = _extract_metrics(text)
+    # "YoY revenue growth was 12%" denotes growth %, NOT standalone revenue or churn.
+    if q.kind == "percent" and "growth" in local_metrics:
+        return {"growth"}
+    return local_metrics
+
+
 def _metrics_conflict(claim_metrics: set[str], src_metrics: set[str]) -> bool:
     if not claim_metrics or not src_metrics:
         return False
@@ -342,13 +384,41 @@ def _metrics_conflict(claim_metrics: set[str], src_metrics: set[str]) -> bool:
         return False
     for cm in claim_metrics:
         for sm in src_metrics:
-            if frozenset({cm, sm}) in _INCOMPATIBLE_METRICS:
-                return True
-    return False
+            if frozenset({cm, sm}) in _COMPATIBLE_METRIC_PAIRS:
+                return False
+    return True
+
+
+def _period_key(periods: set[str]) -> tuple[int, int] | None:
+    """Parse comparable (year, quarter) key for historical-period detection."""
+    years = sorted(int(p) for p in periods if p.isdigit() and len(p) == 4)
+    quarters = sorted(int(p[1:]) for p in periods if p.startswith("q") and p[1:].isdigit())
+    if not years and not quarters:
+        return None
+    return (years[-1] if years else 0, quarters[-1] if quarters else 0)
+
+
+def _clause_is_historical(
+    clause_text: str,
+    clause_periods: set[str],
+    latest_actual_yq: tuple[int, int] | None,
+) -> bool:
+    if _PRIOR_MARKER_RE.search(clause_text):
+        return True
+    if latest_actual_yq is None or _GUIDANCE_MARKER_RE.search(clause_text):
+        return False
+    pkey = _period_key(clause_periods)
+    if pkey is None:
+        return False
+    lat_y, lat_q = latest_actual_yq
+    py, pq = pkey
+    if lat_y > 0 and py > 0 and py < lat_y:
+        return True
+    return bool((py == lat_y or (py == 0 or lat_y == 0)) and lat_q > 0 and pq > 0 and pq < lat_q)
 
 
 def _split_source_clauses(source_text: str) -> list[str]:
-    """Split source prose into sentence + parenthetical clauses so Q2/Q3 stay separated."""
+    """Split source prose into sentence, parenthetical, and multi-metric sub-clauses."""
     clauses: list[str] = []
     for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", source_text):
         sent = " ".join(raw_sent.split()).strip()
@@ -483,6 +553,7 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
     claim_quants = extract_quantities(claim_text)
     claim_entities = _extract_strict_entities(claim_text)
 
+    claim_has_prior_marker = bool(_PRIOR_MARKER_RE.search(claim_text))
     src_dates, _ = extract_dates(source_text)
     src_quants = extract_quantities(source_text)
     clause_data = [
@@ -494,6 +565,15 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
         )
         for cl in clauses
     ]
+    # Compute latest ACTUAL (non-guidance) reporting period across the source document.
+    actual_pkeys = [
+        pk
+        for cl, _cq, _cm, cp in clause_data
+        if not _GUIDANCE_MARKER_RE.search(cl) and not _PRIOR_MARKER_RE.search(cl)
+        for pk in [_period_key(cp)]
+        if pk is not None
+    ]
+    latest_actual_yq: tuple[int, int] | None = max(actual_pkeys) if actual_pkeys else None
 
     # Pick best matching sentence for UI display & metric/period comparison.
     claim_words = {
@@ -543,13 +623,16 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
         if round(q.scaled_value, 4) in verified_calc_rhs:
             continue
 
-        matching_clauses = [
-            (cl, cm, cp)
-            for cl, cq, cm, cp in clause_data
-            if any(_quantities_equal(q, sq) for sq in cq)
-        ]
+        # Collect every source (clause, matched_qty, local_metrics, clause_periods) hit.
+        local_claim_metrics = _metrics_for_quantity(claim_text, q) or claim_metrics
+        matching_hits: list[tuple[str, set[str], set[str]]] = []
+        for cl, cq, _cm, cp in clause_data:
+            for sq in cq:
+                if _quantities_equal(q, sq):
+                    local_src_metrics = _metrics_for_quantity(cl, sq)
+                    matching_hits.append((cl, local_src_metrics, cp))
 
-        if not matching_clauses:
+        if not matching_hits:
             # Distinguish currency mismatch vs unit/scale mismatch vs plain numeric mismatch.
             same_scaled_diff_curr = any(
                 q.kind == sq.kind
@@ -584,28 +667,23 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
                 plain_notes.append("This number does not match your report.")
             continue
 
-        # Quantity exists in source — verify metric name AND reporting period match that clause!
+        # Quantity exists in source — verify local metric binding matches that exact quantity!
         metric_ok_clauses = [
-            (cl, cm, cp)
-            for cl, cm, cp in matching_clauses
-            if not _metrics_conflict(claim_metrics, cm)
+            (cl, lsm, cp)
+            for cl, lsm, cp in matching_hits
+            if not _metrics_conflict(local_claim_metrics, lsm)
         ]
         if not metric_ok_clauses:
             reasons.append("metric_mismatch")
             plain_notes.append("This figure belongs to a different metric in your report.")
             continue
 
-        # Check period match when both claim and matching clause carry period markers.
+        # Verify reporting period — reject omitted periods that silently cite historical quarters!
         if claim_periods:
-            period_ok = any(
-                not cp or claim_periods.issubset(cp) or bool(claim_periods.intersection(cp))
-                for _cl, _cm, cp in metric_ok_clauses
-            )
-            # Stricter: if claim asserts Q3 and clause explicitly says Q2 (no Q3), reject!
             claim_q = {p for p in claim_periods if p.startswith("q")}
             claim_y = {p for p in claim_periods if p.isdigit()}
             strict_ok = False
-            for _cl, _cm, cp in metric_ok_clauses:
+            for _cl, _lsm, cp in metric_ok_clauses:
                 cp_q = {p for p in cp if p.startswith("q")}
                 cp_y = {p for p in cp if p.isdigit()}
                 if claim_q and cp_q and not claim_q.intersection(cp_q):
@@ -614,9 +692,19 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
                     continue
                 strict_ok = True
                 break
-            if not period_ok or not strict_ok:
+            if not strict_ok:
                 reasons.append("period_mismatch")
                 plain_notes.append("This figure is from a different period in your report.")
+                continue
+        elif not claim_has_prior_marker:
+            # If the claim omits period/prior wording, it must NOT cite a strictly older period!
+            has_current_hit = any(
+                not _clause_is_historical(cl, cp, latest_actual_yq)
+                for cl, _lsm, cp in metric_ok_clauses
+            )
+            if not has_current_hit:
+                reasons.append("period_mismatch")
+                plain_notes.append("This figure is from a previous period in your report.")
                 continue
 
         # Remember matched clause for side-by-side display in UI.

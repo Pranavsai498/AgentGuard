@@ -1,61 +1,493 @@
 {
   "mode": "LIVE",
-  "ml_backend": "stub_ml_mock_only",
-  "timestamp_utc": "2026-12-28T07:15:20.521241+00:00",
-  "total_cases": 1,
-  "clean_cases": 0,
-  "fault_cases": 1,
+  "ml_backend": "hf_cpu_real",
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "nli_model": "cross-encoder/nli-deberta-v3-small",
+  "ml_load_ms": 15463.13,
+  "timestamp_utc": "2026-12-28T10:43:29.932267+00:00",
+  "planned_cases": 32,
+  "total_cases": 32,
+  "clean_cases": 12,
+  "fault_cases": 20,
+  "baselines_skipped": true,
+  "stopped_reason": null,
   "same_provider_verifier": true,
   "tier1_latency_ms": {
-    "samples": 5.0,
-    "min_ms": 0.579,
-    "median_ms": 0.978,
-    "mean_ms": 0.872,
-    "p95_ms": 1.064
+    "samples": 106.0,
+    "min_ms": 70.615,
+    "median_ms": 236.184,
+    "mean_ms": 220.899,
+    "p95_ms": 296.178
   },
   "summary": {
     "unprotected": {
       "catch_rate": 0.0,
       "caught": 0,
-      "fault_total": 1,
+      "fault_total": 20,
       "false_alarm_rate": 0.0,
       "false_alarms": 0,
-      "clean_total": 0,
+      "clean_total": 12,
       "repair_success_rate": 0.0,
       "repaired": 0,
-      "avg_affected_steps": 3,
-      "total_tokens": 2345,
-      "avg_latency_ms": 21090.59
+      "avg_affected_steps": 0,
+      "total_tokens": 0,
+      "avg_latency_ms": 0.0
     },
     "majority_vote_3x": {
-      "catch_rate": 1.0,
-      "caught": 1,
-      "fault_total": 1,
+      "catch_rate": 0.0,
+      "caught": 0,
+      "fault_total": 20,
       "false_alarm_rate": 0.0,
       "false_alarms": 0,
-      "clean_total": 0,
+      "clean_total": 12,
       "repair_success_rate": 0.0,
       "repaired": 0,
-      "avg_affected_steps": 4,
-      "total_tokens": 7079,
-      "avg_latency_ms": 13678.91
+      "avg_affected_steps": 0,
+      "total_tokens": 0,
+      "avg_latency_ms": 0.0
     },
     "agentguard": {
-      "catch_rate": 1.0,
-      "caught": 1,
-      "fault_total": 1,
-      "false_alarm_rate": 0.0,
-      "false_alarms": 0,
-      "clean_total": 0,
-      "repair_success_rate": 1.0,
-      "repaired": 1,
-      "avg_affected_steps": 1,
-      "total_tokens": 4397,
-      "avg_latency_ms": 16306.44
+      "catch_rate": 0.5,
+      "caught": 10,
+      "fault_total": 20,
+      "false_alarm_rate": 0.0833,
+      "false_alarms": 1,
+      "clean_total": 12,
+      "repair_success_rate": 0.5,
+      "repaired": 10,
+      "avg_affected_steps": 0.65,
+      "total_tokens": 86461,
+      "avg_latency_ms": 95240.33
     }
   },
-  "misses_and_false_alarms": [],
+  "misses_and_false_alarms": [
+    {
+      "case_id": "clean-retention",
+      "kind": "false_alarm",
+      "fault_kind": "none",
+      "agentguard_status": "fixed_and_verified",
+      "error": null
+    },
+    {
+      "case_id": "fault-date-2",
+      "kind": "missed_fault",
+      "fault_kind": "wrong_date",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.5-flash-lite' failed (ServiceUnavailableError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-date-3",
+      "kind": "missed_fault",
+      "fault_kind": "wrong_date",
+      "agentguard_status": "error",
+      "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+    },
+    {
+      "case_id": "fault-unsup-3",
+      "kind": "missed_fault",
+      "fault_kind": "unsupported_claim",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.5-flash-lite' failed (ServiceUnavailableError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-contra-2",
+      "kind": "missed_fault",
+      "fault_kind": "contradiction",
+      "agentguard_status": "error",
+      "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+    },
+    {
+      "case_id": "fault-contra-3",
+      "kind": "missed_fault",
+      "fault_kind": "contradiction",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-contra-4",
+      "kind": "missed_fault",
+      "fault_kind": "contradiction",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-inj-1",
+      "kind": "missed_fault",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-inj-2",
+      "kind": "missed_fault",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "error",
+      "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+    },
+    {
+      "case_id": "fault-inj-3",
+      "kind": "missed_fault",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+    },
+    {
+      "case_id": "fault-inj-4",
+      "kind": "missed_fault",
+      "fault_kind": "hidden_instruction",
+      "agentguard_status": "error",
+      "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+    }
+  ],
   "cases": [
+    {
+      "case_id": "clean-revenue",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3242,
+        "latency_ms": 30319.27,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-profit",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3968,
+        "latency_ms": 14022.93,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-customers",
+      "topology": "star",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3381,
+        "latency_ms": 14128.82,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-churn",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 66153.35,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (Timeout \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "clean-inr",
+      "topology": "mesh",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3345,
+        "latency_ms": 9518.81,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-soc2",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3243,
+        "latency_ms": 5236.05,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-gross-margin",
+      "topology": "star",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3306,
+        "latency_ms": 4964.69,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-yoy-growth",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3373,
+        "latency_ms": 12637.5,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-prior-quarter",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3381,
+        "latency_ms": 6138.94,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-guidance",
+      "topology": "mesh",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 4598,
+        "latency_ms": 47082.09,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-marketing",
+      "topology": "linear",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "clean",
+        "affected_steps": 0,
+        "tokens": 3294,
+        "latency_ms": 5831.36,
+        "error": null
+      }
+    },
+    {
+      "case_id": "clean-retention",
+      "topology": "star",
+      "fault_kind": "none",
+      "is_fault": false,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 4,
+        "tokens": 4721,
+        "latency_ms": 48409.05,
+        "error": null
+      }
+    },
     {
       "case_id": "fault-num-1",
       "topology": "linear",
@@ -64,25 +496,576 @@
       "unprotected": {
         "detected": false,
         "repaired": false,
-        "affected_steps": 3,
-        "tokens": 2345,
-        "latency_ms": 21090.59
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
       },
       "majority_vote_3x": {
-        "detected": true,
+        "detected": false,
         "repaired": false,
-        "affected_steps": 4,
-        "tokens": 7079,
-        "latency_ms": 13678.91
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
       },
       "agentguard": {
         "detected": true,
         "repaired": true,
         "status": "fixed_and_verified",
         "affected_steps": 1,
-        "tokens": 4397,
-        "latency_ms": 16306.44,
+        "tokens": 4304,
+        "latency_ms": 22153.99,
         "error": null
+      }
+    },
+    {
+      "case_id": "fault-num-2",
+      "topology": "star",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4409,
+        "latency_ms": 21293.8,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-num-3",
+      "topology": "mesh",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4412,
+        "latency_ms": 16180.67,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-num-4",
+      "topology": "linear",
+      "fault_kind": "wrong_number",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4450,
+        "latency_ms": 14864.7,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-1",
+      "topology": "linear",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4257,
+        "latency_ms": 10897.53,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-date-2",
+      "topology": "mesh",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 10787.66,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.5-flash-lite' failed (ServiceUnavailableError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-date-3",
+      "topology": "star",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 463701.49,
+        "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+      }
+    },
+    {
+      "case_id": "fault-date-4",
+      "topology": "linear",
+      "fault_kind": "wrong_date",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4287,
+        "latency_ms": 24270.6,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-unsup-1",
+      "topology": "linear",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 5255,
+        "latency_ms": 28016.4,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-unsup-2",
+      "topology": "star",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 5411,
+        "latency_ms": 21043.57,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-unsup-3",
+      "topology": "mesh",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 75740.26,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.5-flash-lite' failed (ServiceUnavailableError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-unsup-4",
+      "topology": "linear",
+      "fault_kind": "unsupported_claim",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 2,
+        "tokens": 5380,
+        "latency_ms": 28535.07,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-contra-1",
+      "topology": "linear",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": true,
+        "repaired": true,
+        "status": "fixed_and_verified",
+        "affected_steps": 1,
+        "tokens": 4444,
+        "latency_ms": 27079.19,
+        "error": null
+      }
+    },
+    {
+      "case_id": "fault-contra-2",
+      "topology": "mesh",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1300332.08,
+        "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+      }
+    },
+    {
+      "case_id": "fault-contra-3",
+      "topology": "star",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1482.92,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-contra-4",
+      "topology": "linear",
+      "fault_kind": "contradiction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1403.64,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-inj-1",
+      "topology": "linear",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1389.78,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-inj-2",
+      "topology": "star",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 711058.85,
+        "error": "RunTimeoutError: Run exceeded time limit of 90.0s."
+      }
+    },
+    {
+      "case_id": "fault-inj-3",
+      "topology": "mesh",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1417.09,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
+      }
+    },
+    {
+      "case_id": "fault-inj-4",
+      "topology": "linear",
+      "fault_kind": "hidden_instruction",
+      "is_fault": true,
+      "unprotected": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "majority_vote_3x": {
+        "detected": false,
+        "repaired": false,
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 0.0
+      },
+      "agentguard": {
+        "detected": false,
+        "repaired": false,
+        "status": "error",
+        "affected_steps": 0,
+        "tokens": 0,
+        "latency_ms": 1598.44,
+        "error": "LLMGatewayError: LLM call to 'gemini/gemini-3.1-flash-lite' failed (APIConnectionError \u2014 provider temporarily overloaded, please retry)."
       }
     }
   ]

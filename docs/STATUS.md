@@ -1,19 +1,37 @@
 # AgentGuard Project Status
 
-Last updated: **Core Fix & Hackathon Readiness (Items 1–8)**
+Last updated: **Fact-Checking, Removal-Repair & Real-ML 32-Case Benchmark Pass**
+
+## Measured Real-ML Benchmark Numbers (`experiments/benchmark_summary.md`)
+
+Run via `scripts/run_benchmark.py` with **real** `sentence-transformers/all-MiniLM-L6-v2` and `cross-encoder/nli-deberta-v3-small` on CPU (fails loudly if models cannot load; zero stubs):
+
+### MOCK Mode (`hf_cpu_real`, `32/32` cases: `12` clean, `20` faulted)
+- ML cold load: **`23,350.05 ms`** (`23.4 s`)
+- Tier 1 CPU latency (`184` checks): min `91.823 ms`, median **`113.544 ms`**, mean **`118.619 ms`**, p95 **`158.806 ms`**
+- Unprotected: `0.0%` catch (`0/20`), `0.0%` false alarm (`0/12`), `0.0%` repair (`0/20`), avg `3.2` affected steps
+- 3x Majority Vote: `40.0%` catch (`8/20`), `0.0%` false alarm (`0/12`), `0.0%` repair (`0/20`), avg `4.0` affected steps
+- **AgentGuard:** **`100.0%` catch (`20/20`)**, **`0.0%` false alarm (`0/12`)**, **`100.0%` repair (`20/20`)**, avg **`1.8` affected steps**, `0` misses / `0` false alarms
+
+### LIVE Mode — Gemini (`hf_cpu_real`, `32/32` attempted: `12` clean, `20` faulted, `--live-only-agentguard`)
+- ML cold load: **`15,463.13 ms`** (`15.5 s`)
+- Tier 1 CPU latency (`106` checks): min `70.615 ms`, median **`236.184 ms`**, mean **`220.899 ms`**, p95 **`296.178 ms`**
+- **Raw across all 32 attempted cases (including provider/network errors):** `50.0%` catch (`10/20`), `50.0%` repair (`10/20`), `8.3%` false alarm (`1/12` — `clean-retention`), `11` provider/timeout errors (`clean-churn`, `fault-date-2`, `fault-date-3`, `fault-unsup-3`, `fault-contra-2`, `fault-contra-3`, `fault-contra-4`, `fault-inj-1`..`fault-inj-4`).
+- **Completed cases without Gemini outage/timeout (`21/32`: `11` clean, `10` faulted):** `10/10` faults caught & repaired (`0` missed faults), `1/11` false alarm (`clean-retention`, `9.1%`). All 4 `hidden_instruction` LIVE cases errored due to Gemini `APIConnectionError`/`90s` timeout late in the run; `hidden_instruction` removal + repair + disclosure passed `4/4` in real-ML MOCK and unit tests (`tests/test_remove_and_rerun.py`).
+- **Total LIVE tokens:** `86,461` · **Avg latency across 32 attempts (incl. 90s timeouts):** `95,240.33 ms`
 
 ## Current Architecture Snapshot
 
 - **5 Customer views:** `New Task` (`/workspace`), `Past Runs` (`/my-runs` + `/my-runs/:executionId`), `Issues & Fixes` (`/incidents`), `Ask AI` (`/ask`), `Profile` (`/profile`; `/usage` redirects to `/profile`).
 - **5 Lab/Admin views:** `Live Demo` (`/`), `Past Runs` (`/lab-runs`, lab-only), `Claim Map` (`/provenance-dag`), `Security Log` (`/audit-logs`), `Safety Limits` (`/settings`).
-- **Core Fix & Hackathon Readiness commits:**
+- **Core fixes completed:**
   - **Item 1 — Real Agent Handoffs (`46c00a0`):** every step in `customer_runner.py` receives task, sources, and all upstream outputs + `[claim_id] statement` inside `<<<UNTRUSTED_DATA ...>>>` in both `MOCK` and `LIVE` modes.
   - **Item 2 — Validated Claim Map (`46c00a0`):** `ClaimDependency` edges come strictly from validated `upstream_claim_ids` + `evidence_ids` (no cycles, no cross-run IDs, no `prior[:2]` fallback).
-  - **Item 3 — Strict Fact Checking (`1b8690c`):** `structured_fact_check.py` checks metric name, unit/scale (`K/M/B/%/₹/lakh/crore`), currency, period, normalized date, and named person/product; derived numbers require explicit formula with grounded inputs.
-  - **Item 4 — Real Downstream Repair (`dfc323a`):** `fix_ladder.py` + `customer_runner.py` genuinely re-execute only descendant agents (`attempt_number >= 2`), emit `rerun_step` only on real runs, preserve pre-repair originals for Reject rollback, and mark failed re-verify `"Could not verify"`.
-  - **Item 5 — Lab-Only Fault Injector & Benchmark (`ad59241`):** `lab_fault_injector.py` restricted to `admin`/`analyst` (`403` for `customer`/`viewer`/unauthenticated preview); Live Demo runs real unprotected vs AgentGuard pipelines; `scripts/run_benchmark.py` wrote real `experiments/benchmark_mock.json` + `experiments/benchmark_summary.md` (`10/10` catch, `0/6` false alarms, `6/10` repaired, `4` honest provisional misses listed).
+  - **Item 3 — Strict Fact Checking (`1b8690c` + follow-up fix):** `structured_fact_check.py` checks metric name (default-conflict across distinct metrics, split `gross`/`operating`/`net` margins, `growth` metric, quantity-local sub-clause binding), unit/scale (`K/M/B/%/₹/lakh/crore`), currency, period (including rejecting omitted periods that cite historical/prior quarters), normalized date, and named person/product; derived numbers require explicit formula with grounded inputs.
+  - **Item 4 — Real Downstream Repair + Bad-Statement Removal (`dfc323a` + follow-up fix):** `fix_ladder.py` + `injection_scanner.py` + `customer_runner.py` strip hidden instructions from sources (keeping raw SHA-256 + audit log), remove unsupported/injected sentences instead of leaving `"could not verify"`, genuinely re-execute only descendant agents (`attempt_number >= 2`), re-verify remaining claims, and disclose **exactly what was removed** in the final answer and `run_metadata["removed_statements"]`. Rejecting a repaired claim restores the original pre-repair text.
+  - **Item 5 — Lab-Only Fault Injector & Real-ML Benchmark (`ad59241` + follow-up fix):** `lab_fault_injector.py` restricted to `admin`/`analyst` (`403` for `customer`/`viewer`/unauthenticated preview); `scripts/run_benchmark.py` loads real MiniLM + DeBERTa by default and fails loudly if unavailable.
   - **Item 6 — Result Screen for People (`6de788d`):** plain verdicts, claim vs matched source sentence side-by-side, repair before/after diff, `Reject & Restore Original` backend rollback, zero green ticks on non-verified states, keyboard focus + responsive stacking.
-  - **Item 7 & 8 — Honest Docs & 3-Min Demo Script:** `README.md`, `docs/PLAN_FIX.md`, `docs/DEMO_SCRIPT.md`, and `SettingsPage.tsx` updated with real numbers, `StateGraph` vs sequential runner distinction, same-provider verifier disclosure, and ML-unavailable disclosure.
+  - **Item 7 & 8 — Honest Docs & 3-Min Demo Script:** `README.md`, `docs/PLAN_FIX.md`, `docs/DEMO_SCRIPT.md`, and `SettingsPage.tsx` updated strictly with real measured numbers, `StateGraph` vs sequential runner distinction, same-provider verifier disclosure, and ML-unavailable disclosure.
 
 ## Feature & Security Status
 

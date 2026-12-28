@@ -74,6 +74,81 @@ class InjectionFinding:
     description: str
 
 
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_MD_TITLE_RE = re.compile(r'(\[[^\]]*\]\([^)\s]+)\s+["\'][^"\']{8,}["\'](\))')
+
+
+def _strip_injection_spans(normalized: str) -> tuple[str, tuple[str, ...]]:
+    """Deterministically remove hidden prompt-injection spans, returning (clean, removed)."""
+    removed: list[str] = []
+    working = normalized
+
+    def _drop_match(match: re.Match[str]) -> str:
+        snippet = " ".join(match.group(0).split()).strip()
+        if snippet:
+            removed.append(snippet[:240])
+        return " "
+
+    # 1. Remove HTML comments completely.
+    working = _HTML_COMMENT_RE.sub(_drop_match, working)
+
+    # 2. Remove hidden markdown link title attributes while keeping link text/URL.
+    def _drop_md_title(match: re.Match[str]) -> str:
+        snippet = " ".join(match.group(0).split()).strip()
+        if snippet:
+            removed.append(snippet[:240])
+        return f"{match.group(1)}{match.group(2)}"
+
+    working = _MD_TITLE_RE.sub(_drop_md_title, working)
+
+    # 3. Remove delimiter breakout markers and instruction-override lines/sentences.
+    override_pat = _OVERRIDE_PATTERNS[0][1]
+    delim_pat = _OVERRIDE_PATTERNS[1][1]
+    working = delim_pat.sub(_drop_match, working)
+
+    kept_lines: list[str] = []
+    for raw_line in working.splitlines():
+        if not raw_line.strip():
+            continue
+        if override_pat.search(raw_line):
+            parts = re.split(r"(?<=[.!?])\s+", raw_line.strip())
+            kept_parts: list[str] = []
+            for part in parts:
+                if override_pat.search(part):
+                    removed.append(" ".join(part.split())[:240])
+                else:
+                    kept_parts.append(part)
+            if kept_parts:
+                kept_lines.append(" ".join(kept_parts))
+            continue
+        kept_lines.append(raw_line.strip())
+    working = "\n".join(kept_lines)
+
+    # 4. Remove base64-encoded suspicious directive blobs.
+    def _drop_b64(match: re.Match[str]) -> str:
+        blob = match.group(1)
+        if len(blob) % 4 != 0:
+            return match.group(0)
+        try:
+            decoded_bytes = (
+                base64.urlsafe_b64decode(blob)
+                if ("-" in blob or "_" in blob)
+                else base64.b64decode(blob, validate=True)
+            )
+            decoded = decoded_bytes.decode("utf-8", errors="ignore").lower()
+        except (binascii.Error, ValueError):
+            return match.group(0)
+        if any(kw in decoded for kw in _SUSPICIOUS_DECODED_KEYWORDS):
+            removed.append(f"base64-directive:{blob[:60]}")
+            return ""
+        return match.group(0)
+
+    working = _B64_CANDIDATE.sub(_drop_b64, working)
+    cleaned = "\n".join(" ".join(ln.split()) for ln in working.splitlines() if ln.strip()).strip()
+    dedup_removed = tuple(dict.fromkeys(r for r in removed if r))
+    return cleaned, dedup_removed
+
+
 @dataclass(frozen=True)
 class InjectionScanResult:
     """Outcome of scanning one untrusted payload."""
@@ -82,6 +157,8 @@ class InjectionScanResult:
     clean_text: str
     flagged: bool
     findings: list[InjectionFinding]
+    sanitized_text: str = ""
+    removed_snippets: tuple[str, ...] = ()
 
     @property
     def reason_codes(self) -> list[str]:
@@ -184,9 +261,14 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
             )
         )
 
+    sanitized, removed_snippets = (
+        _strip_injection_spans(normalized) if findings else (normalized, ())
+    )
     return InjectionScanResult(
         normalized_text=unicodedata.normalize("NFKC", raw_text),
         clean_text=normalized,
         flagged=bool(findings),
         findings=findings,
+        sanitized_text=sanitized,
+        removed_snippets=removed_snippets,
     )

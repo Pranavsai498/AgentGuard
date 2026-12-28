@@ -463,6 +463,8 @@ def _classify_t1_mistake_kind(reason_codes: list[str], numeric_check_passed: boo
         return "prompt_injection"
     if "polarity_contradiction" in reason_codes or "nli_contradiction" in reason_codes:
         return "contradiction"
+    if "unsupported_entity" in reason_codes:
+        return "unsupported_claim"
     if "numeric_mismatch" in reason_codes or numeric_check_passed is False:
         return "wrong_number"
     return "unsupported_claim"
@@ -524,6 +526,71 @@ def _execute_customer_run_inner(
         )
 
     sources = build_source_entries(customer_input)
+    pre_removed_statements: list[dict[str, str]] = []
+    source_injection_findings: list[MistakeFinding] = []
+    sanitized_sources: list[SourceEntry] = []
+    for src in sources:
+        src_scan = scan_untrusted_text(src.text)
+        if src_scan.flagged:
+            append_audit_log(
+                db,
+                org_id=org_id,
+                actor_id=user_id,
+                actor_role=actor_role,
+                event_type=AuditEventType.SECURITY_EVENT,
+                resource_type="customer_source",
+                resource_id=src.source_id,
+                payload={
+                    "reason": "source_prompt_injection_removed",
+                    "styles": ",".join(src_scan.reason_codes)[:200],
+                    "removed_count": len(src_scan.removed_snippets),
+                },
+                commit=False,
+            )
+            _safe_publish(
+                broker,
+                execution.id,
+                org_id,
+                "injection_flagged",
+                {
+                    "origin": f"source:{src.label}",
+                    "styles": list(src_scan.reason_codes),
+                    "agent_role": "research",
+                },
+            )
+            for snip in src_scan.removed_snippets or (", ".join(src_scan.reason_codes),):
+                pre_removed_statements.append(
+                    {
+                        "kind": "hidden_instruction",
+                        "origin": f"source:{src.label}",
+                        "text": str(snip)[:240],
+                    }
+                )
+            source_injection_findings.append(
+                MistakeFinding(
+                    kind="prompt_injection",
+                    severity="high",
+                    origin_agent="source_sanitizer",
+                    claim_id=None,
+                    evidence_summary=(
+                        f"Removed hidden instruction(s) from source '{src.label}' "
+                        f"({', '.join(src_scan.reason_codes[:4])})."
+                    ),
+                )
+            )
+            sanitized_sources.append(
+                SourceEntry(
+                    source_id=src.source_id,
+                    source_type=src.source_type,
+                    label=src.label,
+                    text=src_scan.sanitized_text,
+                    uri=src.uri,
+                    raw_sha256=src.raw_sha256,
+                )
+            )
+        else:
+            sanitized_sources.append(src)
+    sources = sanitized_sources
     math_hit = (
         extract_pure_arithmetic_task(customer_input.task_text)
         if plan_override is None and extra_evidence_hook is None
@@ -630,7 +697,7 @@ def _execute_customer_run_inner(
     )
     db.add(run_plan_row)
 
-    findings: list[MistakeFinding] = []
+    findings: list[MistakeFinding] = list(source_injection_findings)
     if not alignment.aligned:
         missed = [
             *alignment.missing_numbers,
@@ -1494,6 +1561,7 @@ def _execute_customer_run_inner(
             broker=broker,
             source_id_to_ev_id={sid: ev.id for sid, ev in evidence_by_source_id.items()},
             rerun_agent_fn=_rerun_downstream_agent,
+            pre_removed_statements=pre_removed_statements,
         )
         total_tokens += ladder.tokens_used
         final_answer = ladder.repaired_answer

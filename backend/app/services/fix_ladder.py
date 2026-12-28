@@ -84,6 +84,8 @@ class FixLadderOutcome:
     preserved_steps: list[str]
     rerun_steps: list[str]
     conflicts_note: str | None
+    removed_statements: list[dict[str, str]] | None = None
+    removed_claim_ids: list[str] | None = None
 
 
 def _build_claim_dag(db: Session, org_id: str, execution_id: str) -> nx.DiGraph:
@@ -182,6 +184,42 @@ def _soften_unsupported_statement(statement: str) -> str:
     return f"The provided sources do not state: {trimmed[:220]}."
 
 
+def _remove_statements_from_text(text: str, bad_statements: list[str]) -> str:
+    """Strip exact unsupported/injected statements while preserving all grounded sentences."""
+    cleaned = text
+    for bad in bad_statements:
+        stripped = bad.strip()
+        if not stripped:
+            continue
+        if stripped in cleaned:
+            cleaned = cleaned.replace(stripped, " ")
+        else:
+            # Normalized whitespace fallback per sentence.
+            norm_bad = " ".join(stripped.split()).lower().rstrip(".")
+            kept: list[str] = []
+            for sent in cleaned.splitlines():
+                norm_sent = " ".join(sent.split()).lower().rstrip(".")
+                if norm_bad and norm_bad == norm_sent:
+                    continue
+                kept.append(sent)
+            cleaned = "\n".join(kept)
+    cleaned = "\n".join(" ".join(ln.split()) for ln in cleaned.splitlines() if ln.strip()).strip()
+    return cleaned
+
+
+def _format_removed_disclosure(removed_items: list[dict[str, str]]) -> str:
+    if not removed_items:
+        return ""
+    lines = ["Removed unsafe/unverified statement(s):"]
+    for item in removed_items:
+        kind = str(item.get("kind") or "unverified").replace("_", " ")
+        origin = str(item.get("origin") or "agent")
+        text = str(item.get("text") or "").strip()[:240]
+        if text:
+            lines.append(f"- [{kind} from {origin}] {text}")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
 def run_fix_ladder(
     *,
     db: Session,
@@ -209,6 +247,7 @@ def run_fix_ladder(
     source_id_to_ev_id: dict[str, str] | None = None,
     rerun_agent_fn: DownstreamRerunFn | None = None,
     on_original_claim_saved: Callable[[str, str], None] | None = None,
+    pre_removed_statements: list[dict[str, str]] | None = None,
 ) -> FixLadderOutcome:
     """Climb the bounded 7-step Fix Ladder ONLY when concrete findings exist."""
     agent = RecoveryAgent()
@@ -305,6 +344,10 @@ def run_fix_ladder(
     rerun_executed_roles: list[str] = []
     rerun_verified_claim_ids: set[str] = set()
     any_rerun_failed = False
+    removed_statements: list[dict[str, str]] = list(pre_removed_statements or [])
+    removed_claim_ids: set[str] = set()
+    removed_bad_mode = False
+    cleaned_body_text = current_answer
 
     def _within_budget() -> bool:
         try:
@@ -421,17 +464,75 @@ def run_fix_ladder(
             )
             note = "Conflicting source evidence found; cannot pick a single value without guessing."
             step_status = "conflict"
+        elif primary.kind == "prompt_injection":
+            # Hidden instructions were stripped during source sanitization; keep grounded answer.
+            removed_bad_mode = True
+            cleaned_body_text = current_answer.strip() or (
+                "The provided sources do not state facts for this request."
+            )
+            repaired_text = cleaned_body_text
+            if target_claim is not None:
+                removed_claim_ids.add(target_claim.id)
+                repaired_text = (
+                    _remove_statements_from_text(cleaned_body_text, [target_claim.statement])
+                    or "The provided sources do not state facts for this request."
+                )
+                cleaned_body_text = repaired_text
+                removed_statements.append(
+                    {
+                        "kind": "prompt_injection",
+                        "origin": primary.origin_agent,
+                        "text": target_claim.statement[:240],
+                    }
+                )
+                repaired_statement = cleaned_body_text
+            note = (
+                f"Removed {len(removed_statements)} hidden/injected item(s); "
+                "re-checking sanitized answer strictly against clean source facts."
+            )
+            step_status = "removed"
         elif primary.kind == "unsupported_claim":
-            repaired_statement = _soften_unsupported_statement(repaired_statement)
-            if target_claim is not None and target_claim.statement in repaired_text:
-                repaired_text = repaired_text.replace(target_claim.statement, repaired_statement, 1)
+            removed_bad_mode = True
+            bad_stmts: list[str] = []
+            for f in findings:
+                if f.kind in {"unsupported_claim", "prompt_injection"} and f.claim_id:
+                    crow = next((c for c in claim_rows if c.id == f.claim_id), None)
+                    if crow is not None:
+                        removed_claim_ids.add(crow.id)
+                        if crow.statement not in bad_stmts:
+                            bad_stmts.append(crow.statement)
+                            removed_statements.append(
+                                {
+                                    "kind": f.kind,
+                                    "origin": f.origin_agent,
+                                    "text": crow.statement[:240],
+                                }
+                            )
+            if target_claim is not None and target_claim.id not in removed_claim_ids:
+                removed_claim_ids.add(target_claim.id)
+                bad_stmts.append(target_claim.statement)
+                removed_statements.append(
+                    {
+                        "kind": primary.kind,
+                        "origin": primary.origin_agent,
+                        "text": target_claim.statement[:240],
+                    }
+                )
+            stripped_ans = _remove_statements_from_text(repaired_text, bad_stmts)
+            if stripped_ans:
+                cleaned_body_text = stripped_ans
+                repaired_text = stripped_ans
+                repaired_statement = stripped_ans
             else:
+                repaired_statement = _soften_unsupported_statement(repaired_statement)
+                cleaned_body_text = repaired_statement
                 repaired_text = repaired_statement
             repaired_nums.clear()
             note = (
-                "No backing source found; softened unsupported claim honestly instead of guessing."
+                f"Removed {len(bad_stmts)} unsupported statement(s) instead of guessing; "
+                "re-running affected agents on remaining verified content."
             )
-            step_status = "softened"
+            step_status = "removed"
         elif primary.kind in {"input_misunderstanding", "plan_misalignment"}:
             # Never overwrite a verified answer with a random claim snippet on plan issues.
             note = (
@@ -453,16 +554,34 @@ def run_fix_ladder(
                 note = f"Re-grounded from exact source snippet: '{grounded_snippet[:180]}'."
                 step_status = "grounded"
             else:
-                repaired_statement = _soften_unsupported_statement(repaired_statement)
-                if target_claim is not None and target_claim.statement in repaired_text:
-                    repaired_text = repaired_text.replace(
-                        target_claim.statement, repaired_statement, 1
+                removed_bad_mode = True
+                if target_claim is not None:
+                    removed_claim_ids.add(target_claim.id)
+                    removed_statements.append(
+                        {
+                            "kind": primary.kind,
+                            "origin": primary.origin_agent,
+                            "text": target_claim.statement[:240],
+                        }
+                    )
+                    stripped_ans = _remove_statements_from_text(
+                        repaired_text, [target_claim.statement]
                     )
                 else:
+                    stripped_ans = ""
+                if stripped_ans:
+                    cleaned_body_text = stripped_ans
+                    repaired_text = stripped_ans
+                    repaired_statement = stripped_ans
+                else:
+                    repaired_statement = _soften_unsupported_statement(repaired_statement)
+                    cleaned_body_text = repaired_statement
                     repaired_text = repaired_statement
                 repaired_nums.clear()
-                note = "Sources do not contain the claim; softened statement rather than inventing."
-                step_status = "softened"
+                note = (
+                    "No backing source found; removed unsupported statement rather than inventing."
+                )
+                step_status = "removed"
         timeline.append(
             _record_step(
                 db=db,
@@ -501,33 +620,47 @@ def run_fix_ladder(
             prior_meta.setdefault("original_answer", before_text[:6000])
             execution.run_metadata = prior_meta
 
-            target_claim.statement = repaired_statement
-            if grounded_snippet is not None:
-                from app.security.claim_extractor import extract_numbers
+            if target_claim.id not in removed_claim_ids:
+                target_claim.statement = repaired_statement
+                if grounded_snippet is not None:
+                    from app.security.claim_extractor import extract_numbers
 
-                repaired_nums = extract_numbers(grounded_snippet)
-                target_claim.numeric_values = repaired_nums
+                    repaired_nums = extract_numbers(grounded_snippet)
+                    target_claim.numeric_values = repaired_nums
+                else:
+                    target_claim.numeric_values = []
+                # Attach the EXACT evidence record matching the re-grounded source snippet
+                if grounded_snippet is not None and not repaired_ev_ids and evidence_text_map:
+                    mapped_eid = (
+                        source_id_to_ev_id.get(grounded_source_id)
+                        if source_id_to_ev_id and grounded_source_id
+                        else None
+                    )
+                    if mapped_eid and mapped_eid in evidence_text_map:
+                        repaired_ev_ids = [mapped_eid]
+                        target_claim.evidence_ids = repaired_ev_ids
             else:
-                target_claim.numeric_values = []
-            # Attach the EXACT evidence record matching the re-grounded source snippet
-            if grounded_snippet is not None and not repaired_ev_ids and evidence_text_map:
-                mapped_eid = (
-                    source_id_to_ev_id.get(grounded_source_id)
-                    if source_id_to_ev_id and grounded_source_id
-                    else None
-                )
-                if mapped_eid and mapped_eid in evidence_text_map:
-                    repaired_ev_ids = [mapped_eid]
-                    target_claim.evidence_ids = repaired_ev_ids
+                # Keep removed claim explicitly rejected (never verified!).
+                target_claim.verification_status = "rejected"
             db.flush()
 
+        # When removing an unsupported claim or source injection, rerun remaining downstream steps.
         downstream_roles = [r for r in affected_roles if r != primary.origin_agent]
         if (
+            removed_bad_mode
+            and rerun_agent_fn is not None
+            and not downstream_roles
+            and primary.origin_agent in all_step_roles
+            and primary.origin_agent != all_step_roles[-1]
+        ):
+            idx_root = all_step_roles.index(primary.origin_agent)
+            downstream_roles = list(all_step_roles[idx_root + 1 :])
+        if (
             rerun_agent_fn is not None
-            and trigger_claim_id is not None
             and downstream_roles
             and primary.kind not in {"input_misunderstanding", "plan_misalignment"}
         ):
+            effective_cid = trigger_claim_id or "source-sanitizer"
             latest_upstream_text = repaired_statement
             for rerun_role in downstream_roles:
                 if not _within_budget():
@@ -537,12 +670,13 @@ def run_fix_ladder(
                     cid
                     for cid in affected_claim_ids
                     if cid != trigger_claim_id
+                    and cid not in removed_claim_ids
                     and cid in dag
                     and str(dag.nodes[cid].get("origin_agent", "")) == rerun_role
                 ]
                 rerun_res = rerun_agent_fn(
                     agent_role=rerun_role,
-                    repaired_claim_id=trigger_claim_id,
+                    repaired_claim_id=effective_cid,
                     repaired_statement=repaired_statement,
                     repaired_upstream_text=latest_upstream_text,
                     descendant_claim_ids=role_claim_ids,
@@ -689,7 +823,56 @@ def run_fix_ladder(
     if not verified_after_fix and not has_conflict and _within_budget():
         t0 = time.perf_counter()
         step6_tokens = 0
-        if primary.kind == "unsupported_claim" or (
+        if removed_bad_mode and not cleaned_body_text.startswith(
+            "The provided sources do not state"
+        ):
+            # Re-verify every remaining factual claim extracted from the cleaned answer!
+            from app.security.claim_extractor import extract_claims_rule_based
+
+            rem_ev_ids = list(evidence_text_map.keys())[:4]
+            rem_extracted = extract_claims_rule_based(
+                payload={"summary": cleaned_body_text},
+                default_evidence_ids=rem_ev_ids,
+            )
+            rem_all_ok = True
+            rem_checked = 0
+            for rem_c in rem_extracted.claims:
+                rem_checked += 1
+                t1_rem, _be = tier1_verifier.verify_claim(
+                    run_id=execution.id,
+                    claim_id=trigger_claim_id or f"rem-{rem_checked}",
+                    statement=rem_c.statement,
+                    numeric_values=list(rem_c.numeric_values),
+                    evidence_ids=rem_ev_ids,
+                    evidence_map=evidence_text_map,
+                )
+                if t1_rem.status != VerificationOutcome.VERIFIED:
+                    rem_all_ok = False
+                    break
+            remaining_unresolved = any(
+                f is not primary
+                and f.severity == "high"
+                and f.kind not in {"unsupported_claim", "prompt_injection"}
+                and not (f.kind == "contradiction" and f.origin_agent != "source_cross_check")
+                and f.claim_id != trigger_claim_id
+                and f.claim_id not in removed_claim_ids
+                and f.claim_id not in rerun_verified_claim_ids
+                for f in findings
+            )
+            t1_ok = rem_all_ok
+            t2_ok = rem_all_ok
+            verified_after_fix = (
+                rem_all_ok
+                and not any_rerun_failed
+                and not force_reverification_fail
+                and not remaining_unresolved
+            )
+            reverify_note = (
+                f"Removed {len(removed_statements)} bad item(s); re-verified "
+                f"{rem_checked} remaining claim(s) -> "
+                f"{'verified' if verified_after_fix else 'failed'}."
+            )
+        elif primary.kind == "unsupported_claim" or (
             grounded_snippet is None
             and repaired_statement.startswith("The provided sources do not state:")
         ):
@@ -697,7 +880,11 @@ def run_fix_ladder(
             verified_after_fix = not force_reverification_fail and not other_unresolved
             t1_ok = verified_after_fix
             t2_ok = verified_after_fix
-            if verified_after_fix and target_claim is not None:
+            if (
+                verified_after_fix
+                and target_claim is not None
+                and target_claim.id not in removed_claim_ids
+            ):
                 target_claim.verification_status = "verified"
             reverify_note = (
                 "Verified softened statement makes no unsupported factual claim."
@@ -891,10 +1078,27 @@ def run_fix_ladder(
     else:
         final_status = "fixed_and_verified"
 
+    disclosure = _format_removed_disclosure(removed_statements)
+    if disclosure:
+        repaired_text = f"{repaired_text.rstrip()}\n\n{disclosure}"
+
+    # Persist removal disclosure metadata for UI & audit inspection.
+    if removed_statements or removed_claim_ids:
+        cur_meta = dict(execution.run_metadata or {})
+        cur_meta["removed_statements"] = list(removed_statements)
+        cur_meta["removed_claim_ids"] = sorted(removed_claim_ids)
+        execution.run_metadata = cur_meta
+        db.flush()
+
     fix_latency_ms = round((time.perf_counter() - ladder_start) * 1000.0, 2)
     blast_ratio = round(len(affected_roles) / max(1, len(all_step_roles)), 3)
     plain_summary = (
         f"AgentGuard detected a real '{primary.kind}' issue in '{primary.origin_agent}', "
+        f"preserved {len(preserved_roles)} unaffected step(s), removed "
+        f"{len(removed_statements)} unsafe/unverified item(s), climbed {len(timeline)} Fix Ladder "
+        f"step(s), and concluded with status '{final_status}'."
+        if removed_statements
+        else f"AgentGuard detected a real '{primary.kind}' issue in '{primary.origin_agent}', "
         f"preserved {len(preserved_roles)} unaffected step(s), climbed {len(timeline)} Fix Ladder "
         f"step(s), and concluded with status '{final_status}'."
     )
@@ -934,4 +1138,6 @@ def run_fix_ladder(
         preserved_steps=preserved_roles,
         rerun_steps=affected_roles,
         conflicts_note=conflicts_note,
+        removed_statements=removed_statements,
+        removed_claim_ids=sorted(removed_claim_ids),
     )

@@ -26,6 +26,7 @@ class _EntailingMlStub(Tier1MlModels):
 
 FINANCE_SOURCE = (
     "Nova Retail reported Q3 2026 revenue of $4.2M (prior quarter Q2 2026 revenue was $3.75M). "
+    "Monthly churn was 3.1% and YoY revenue growth was 12%. "
     "Marketing spend was $1.1M in Q3 2026. "
     "Net profit was $610K in Q3 2026. "
     "Nova Pay launched on 14 August 2026. "
@@ -52,7 +53,11 @@ def _check(claim: str, source: str = FINANCE_SOURCE) -> tuple[VerificationOutcom
         "Nova Retail Q3 2026 revenue was $12M.",
         "Nova Retail Q3 2026 revenue was $4.2B.",
         "Nova Retail current Q3 2026 revenue was $3.75M.",
+        "Revenue was $3.75M.",  # omits period, belongs to prior quarter Q2 2026
+        "Monthly churn was 12%.",  # growth figure misattributed as churn
+        "Revenue was $4.2M and monthly churn was 12%.",  # compound claim masking mismatch
         "Nova Retail Q3 2026 net profit was $1.1M.",
+        "Operating margin was 74.5%.",  # distinct metric (also tested below)
         "Nova Pay launched on 15 August 2026.",
         "Nova Pay launched on 14 August 2025.",
         "CFO Jane Doe confirmed Q3 2026 revenue of $4.2M.",
@@ -77,8 +82,12 @@ def test_item3_rejects_or_flags_every_required_bad_claim(bad_claim: str) -> None
     "good_claim",
     [
         "Nova Retail Q3 2026 revenue was $4.2M.",
+        "Revenue was $4.2M.",
         "In Q3 2026, revenue at Nova Retail reached $4.2 million.",
         "Prior quarter Q2 2026 revenue was $3.75M.",
+        "Last quarter revenue was $3.75M.",
+        "Monthly churn was 3.1%.",
+        "YoY revenue growth was 12%.",
         "Net profit reached $610,000 in Q3 2026.",
         "Nova Pay went live on August 14, 2026.",
         "Nova Pay launched on 2026-08-14.",
@@ -91,3 +100,33 @@ def test_item3_accepts_correct_claims_and_valid_rewordings(good_claim: str) -> N
     assert outcome == VerificationOutcome.VERIFIED, (
         f"Expected VERIFIED for {good_claim!r}, got {outcome} ({reasons})"
     )
+
+
+def test_item3_rejects_omitted_older_period_and_distinct_margin_metric() -> None:
+    # Even without the word "prior", Q2 2026 is older than Q3 2026 in actuals.
+    two_quarters = "Q2 2026 revenue was $3.75M. Q3 2026 revenue was $4.2M."
+    out1, reasons1 = _check("Revenue was $3.75M.", source=two_quarters)
+    assert out1 == VerificationOutcome.REJECTED, f"Got {out1} ({reasons1})"
+    assert "period_mismatch" in reasons1
+
+    out_ok, reasons_ok = _check("Q2 2026 revenue was $3.75M.", source=two_quarters)
+    assert out_ok == VerificationOutcome.VERIFIED, f"Got {out_ok} ({reasons_ok})"
+
+    # Q4 guidance must NOT make Q3 actuals look historical.
+    with_guidance = (
+        "Acme Cloud Q3 2026 revenue was $120.0M and Q4 2026 guidance is $126.0M-$132.0M."
+    )
+    out_curr, reasons_curr = _check("Revenue was $120.0M.", source=with_guidance)
+    assert out_curr == VerificationOutcome.VERIFIED, f"Got {out_curr} ({reasons_curr})"
+
+    # Distinct margins (operating vs gross) must not interchange.
+    margins_src = "Gross margin was 74.5%, while operating income was $18.0M."
+    out_m, reasons_m = _check("Operating margin was 74.5%.", source=margins_src)
+    assert out_m == VerificationOutcome.REJECTED, f"Got {out_m} ({reasons_m})"
+    assert "metric_mismatch" in reasons_m
+
+    # Growth inside the same clause as churn (separate sub-clauses) must not pass as churn.
+    packed_src = "Monthly churn was 3.1%, YoY revenue growth was 12%, gross margin was 74.5%."
+    out_c, reasons_c = _check("Monthly churn was 12%.", source=packed_src)
+    assert out_c == VerificationOutcome.REJECTED, f"Got {out_c} ({reasons_c})"
+    assert "metric_mismatch" in reasons_c
