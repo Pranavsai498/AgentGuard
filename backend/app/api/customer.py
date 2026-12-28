@@ -639,13 +639,21 @@ def start_customer_run(
             run_kind=run_kind,
         )
     except LLMGatewayError as exc:
-        from app.services.llm_gateway import KillSwitchActiveError
+        from app.services.llm_gateway import KillSwitchActiveError, SchemaValidationError
 
         db.rollback()
         if isinstance(exc, KillSwitchActiveError):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Execution blocked: GLOBAL_KILL_SWITCH is active.",
+            ) from exc
+        if isinstance(exc, SchemaValidationError):
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "The model returned an incomplete or invalid structured response "
+                    "(SchemaValidationError). Please retry."
+                ),
             ) from exc
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

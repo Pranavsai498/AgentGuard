@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -252,7 +253,30 @@ def _extract_json_text(raw: str) -> str:
         lines = stripped.splitlines()
         if len(lines) >= 2 and lines[-1].strip().startswith("```"):
             return "\n".join(lines[1:-1]).strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", stripped, re.IGNORECASE)
+    if fence_match is not None:
+        return fence_match.group(1).strip()
+    first_brace = stripped.find("{")
+    last_brace = stripped.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        return stripped[first_brace : last_brace + 1].strip()
     return stripped
+
+
+def _extract_finish_reason(response: Any) -> str:
+    choices = getattr(response, "choices", None)
+    if choices is None and isinstance(response, dict):
+        choices = response.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        reason = (
+            first.get("finish_reason")
+            if isinstance(first, dict)
+            else getattr(first, "finish_reason", None)
+        )
+        if reason is not None:
+            return str(reason).lower()
+    return ""
 
 
 def _is_billing_exhausted_error(exc: Exception) -> bool:
@@ -501,6 +525,7 @@ class LiteLLMGateway:
             start = time.perf_counter()
             attempts = 0
             schema_failures = 0
+            active_max_tokens = max_tokens
             total_prompt = 0
             total_completion = 0
             total_tokens = 0
@@ -535,8 +560,8 @@ class LiteLLMGateway:
                             "drop_params": True,
                             "max_retries": 0,
                         }
-                        if max_tokens is not None:
-                            call_kwargs["max_tokens"] = max_tokens
+                        if active_max_tokens is not None:
+                            call_kwargs["max_tokens"] = active_max_tokens
                         response = self._completion_fn(**call_kwargs)
                         break
                     except Exception as exc:
@@ -630,6 +655,7 @@ class LiteLLMGateway:
                     break
 
                 raw_text, p_tok, c_tok, tot_tok = _extract_response_fields(response)
+                finish_reason = _extract_finish_reason(response)
                 total_prompt += p_tok
                 total_completion += c_tok
                 total_tokens += tot_tok
@@ -641,17 +667,42 @@ class LiteLLMGateway:
                 except (json.JSONDecodeError, ValidationError) as exc:
                     schema_failures += 1
                     if schema_failures > max_schema_retries:
+                        if idx + 1 < len(candidate_models):
+                            logger.warning(
+                                "Primary LLM failed schema validation; trying fallback model",
+                                extra={
+                                    "provider": active_provider,
+                                    "model": active_model,
+                                    "finish_reason": finish_reason or "unknown",
+                                },
+                            )
+                            last_transient_error = SchemaValidationError(
+                                f"LLM output from '{active_model}' failed schema validation after "
+                                f"{schema_failures} attempt(s)."
+                            )
+                            break
                         raise SchemaValidationError(
                             f"LLM output from '{active_model}' failed schema validation after "
                             f"{schema_failures} attempt(s)."
                         ) from exc
+                    was_truncated = finish_reason == "length" or isinstance(
+                        exc, json.JSONDecodeError
+                    )
+                    if was_truncated and active_max_tokens is not None:
+                        active_max_tokens = min(max(active_max_tokens * 2, 1024), 4096)
+                    reason_hint = (
+                        "was truncated before closing the JSON object"
+                        if was_truncated
+                        else "did not match the required JSON schema"
+                    )
                     messages.append({"role": "assistant", "content": raw_text[:4000]})
                     messages.append(
                         {
                             "role": "user",
                             "content": (
-                                "Your previous output failed JSON schema validation. "
-                                "Return ONLY corrected JSON matching the schema."
+                                f"Your previous output {reason_hint}. "
+                                "Return ONLY a concise, complete, valid JSON object matching "
+                                "the schema (at most 12 key claims)."
                             ),
                         }
                     )
