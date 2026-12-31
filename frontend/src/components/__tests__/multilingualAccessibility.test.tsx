@@ -30,7 +30,12 @@ vi.mock("../../api/client", async () => {
   };
 });
 
-const mockAuthState = {
+const mockAuthState: {
+  configured: boolean;
+  loading: boolean;
+  accessToken: string | null;
+  selectedOrg: { org_id: string; org_name: string; org_slug: string; role: string } | null;
+} = {
   configured: true,
   loading: false,
   accessToken: "test-token",
@@ -56,6 +61,13 @@ vi.mock("@xyflow/react", () => ({
 describe("Multilingual, TTS, voice, and accessible DAG components", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    mockAuthState.accessToken = "test-token";
+    mockAuthState.selectedOrg = {
+      org_id: "org-1",
+      org_name: "Test Org",
+      org_slug: "test-org",
+      role: "admin",
+    };
     await setAppLanguage("en");
     mockListVoice.mockResolvedValue([]);
     Object.defineProperty(window, "speechSynthesis", {
@@ -437,5 +449,40 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
     expect(dialog).toHaveAttribute("aria-labelledby", "auth-modal-title");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the Lab toggle for signed-out guest users and shows it for admins", () => {
+    mockAuthState.accessToken = null;
+    mockAuthState.selectedOrg = null;
+    const { rerender } = render(
+      <MemoryRouter initialEntries={["/profile"]}>
+        <SidebarLayout
+          health={{ status: "ok", data: null, error: null, requestId: null, refresh: vi.fn() }}
+          onOpenAuth={vi.fn()}
+        >
+          <div>Guest view</div>
+        </SidebarLayout>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("button", { name: "Lab" })).not.toBeInTheDocument();
+
+    mockAuthState.accessToken = "admin-token";
+    mockAuthState.selectedOrg = {
+      org_id: "org-1",
+      org_name: "Test Org",
+      org_slug: "test-org",
+      role: "admin",
+    };
+    rerender(
+      <MemoryRouter initialEntries={["/profile"]}>
+        <SidebarLayout
+          health={{ status: "ok", data: null, error: null, requestId: null, refresh: vi.fn() }}
+          onOpenAuth={vi.fn()}
+        >
+          <div>Admin view</div>
+        </SidebarLayout>
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Lab" })).toBeInTheDocument();
   });
 });

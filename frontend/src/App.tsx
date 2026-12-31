@@ -46,10 +46,10 @@ function AppShell() {
   const health = useHealth();
   const auth = useAuth();
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const isCustomer = auth.selectedOrg?.role === "customer";
+  const role = auth.selectedOrg?.role ?? null;
+  const canAccessLab = role === "admin" || role === "analyst" || role === "viewer";
   const orgReady = !auth.loading;
-  const isUnresolvedSignedIn = Boolean(auth.accessToken) && !auth.selectedOrg;
-  const blockLabView = isCustomer || (orgReady && isUnresolvedSignedIn);
+  const blockLabView = !auth.accessToken || !canAccessLab;
   const openAuth = () => setAuthModalOpen(true);
 
   if (!orgReady) {

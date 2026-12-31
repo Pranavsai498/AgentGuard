@@ -41,7 +41,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
   const visibleLabPages =
     role === "viewer" ? NAV_PAGES.filter((p) => p.path !== "/audit-logs") : NAV_PAGES;
   const showCustomerSidebar =
-    role === "customer" || isOnCustomerRoute || (Boolean(auth.accessToken) && !canAccessLab);
+    role === "customer" || isOnCustomerRoute || !auth.accessToken || !canAccessLab;
   const allPages = [...CUSTOMER_NAV_PAGES, ...NAV_PAGES];
   const activePage =
     allPages.find(
@@ -140,10 +140,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
   };
 
   const renderModeSwitcher = (closeOnClick: boolean) => {
-    if (!canSwitchToCustomer && Boolean(auth.accessToken)) {
-      return null;
-    }
-    if (role === "customer") {
+    if (!auth.accessToken || !canSwitchToCustomer) {
       return null;
     }
     return (

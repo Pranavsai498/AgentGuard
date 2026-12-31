@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 SupportedLang = Literal["en", "te", "hi", "ta"]
+_INDIC_LANGS: tuple[SupportedLang, ...] = ("te", "hi", "ta")
+_ALL_LANGS: tuple[SupportedLang, ...] = ("te", "hi", "ta", "en")
 
 
 @dataclass(frozen=True)
@@ -53,14 +55,12 @@ def detect_language(text: str) -> LanguageDetectionResult:
     ratios: dict[str, float] = {k: round(v / total, 4) for k, v in counts.items()}
     # Rank Indic scripts slightly ahead when an Indic document contains a small share of
     # Latin acronyms/IDs (e.g., "Q3", "SOC2", "AgentGuard", "$4.2M").
-    present_indic = [lang for lang in ("te", "hi", "ta") if counts[lang] > 0]
-    significant_langs = tuple(
-        lang
-        for lang in ("te", "hi", "ta", "en")
-        if counts[lang] >= 3 and (counts[lang] / total) >= 0.1
+    present_indic: list[SupportedLang] = [lang for lang in _INDIC_LANGS if counts[lang] > 0]
+    significant_langs: tuple[SupportedLang, ...] = tuple(
+        lang for lang in _ALL_LANGS if counts[lang] >= 3 and (counts[lang] / total) >= 0.1
     )
     if not significant_langs:
-        top_only = max(counts, key=lambda k: counts[k])
+        top_only: SupportedLang = max(counts, key=lambda k: counts[k])
         significant_langs = (top_only,)
 
     primary: SupportedLang
