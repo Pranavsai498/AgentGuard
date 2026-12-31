@@ -7,8 +7,18 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { RefreshCw, ScanSearch, ShieldCheck } from "lucide-react";
+import {
+  CheckCircle2,
+  GitBranch,
+  RefreshCw,
+  ScanSearch,
+  ShieldCheck,
+  Table2,
+  TriangleAlert,
+  XCircle,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
   ApiClientError,
   analyzeExecutionProvenance,
@@ -47,11 +57,13 @@ interface ProvenanceDagPageProps {
 }
 
 export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
+  const { t } = useTranslation();
   const auth = useAuth();
   const [executions, setExecutions] = useState<ExecutionSummaryResponse[]>([]);
   const [execId, setExecId] = useState("");
   const [dag, setDag] = useState<ProvenanceDagResponse | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<"graph" | "table">("graph");
   const [loading, setLoading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -247,15 +259,49 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
             </button>
           ) : null}
         </div>
-        <button
-          type="button"
-          disabled={!execId || loading}
-          onClick={() => void loadDag(execId)}
-          className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs disabled:opacity-50"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-text-secondary" aria-hidden="true" />
-          Reload
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label={t("dag.viewLabel")}
+            className="inline-flex overflow-hidden rounded-lg border border-border-subtle"
+          >
+            <button
+              type="button"
+              aria-pressed={viewMode === "graph"}
+              onClick={() => setViewMode("graph")}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium transition ${
+                viewMode === "graph"
+                  ? "bg-gold/20 text-gold-soft"
+                  : "bg-surface-primary text-text-secondary hover:text-ivory"
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("dag.graphView")}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === "table"}
+              onClick={() => setViewMode("table")}
+              className={`inline-flex items-center gap-1.5 border-l border-border-subtle px-3 py-2 text-xs font-medium transition ${
+                viewMode === "table"
+                  ? "bg-gold/20 text-gold-soft"
+                  : "bg-surface-primary text-text-secondary hover:text-ivory"
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("dag.tableView")}</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            disabled={!execId || loading}
+            onClick={() => void loadDag(execId)}
+            className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs disabled:opacity-50"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-text-secondary" aria-hidden="true" />
+            Reload
+          </button>
+        </div>
       </div>
 
       {notice ? (
@@ -291,18 +337,111 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
         </div>
       ) : (
         <div className="grid gap-5 xl:grid-cols-12">
-          <div className="h-[540px] overflow-hidden rounded-xl border border-border-subtle bg-obsidian xl:col-span-8">
-            <ReactFlow
-              nodes={flowNodes}
-              edges={flowEdges}
-              fitView
-              onNodeClick={(_evt, node) => setSelectedNodeId(node.id)}
-            >
-              <Background color="#2B2D2F" gap={22} />
-              <Controls />
-              <MiniMap nodeColor="#C6A76A" maskColor="rgba(16,17,18,0.82)" />
-            </ReactFlow>
-          </div>
+          {viewMode === "graph" ? (
+            <div className="h-[540px] overflow-hidden rounded-xl border border-border-subtle bg-obsidian xl:col-span-8">
+              <ReactFlow
+                nodes={flowNodes}
+                edges={flowEdges}
+                fitView
+                onNodeClick={(_evt, node) => setSelectedNodeId(node.id)}
+              >
+                <Background color="#2B2D2F" gap={22} />
+                <Controls />
+                <MiniMap nodeColor="#C6A76A" maskColor="rgba(16,17,18,0.82)" />
+              </ReactFlow>
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-border-subtle bg-obsidian xl:col-span-8">
+              <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                <caption className="sr-only">{t("dag.tableCaption")}</caption>
+                <thead className="border-b border-border-subtle bg-obsidian-secondary text-[11px] font-semibold tracking-wider text-text-muted uppercase">
+                  <tr>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colClaim")}
+                    </th>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colStatus")}
+                    </th>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colEvidence")}
+                    </th>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colUpstream")}
+                    </th>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colDownstream")}
+                    </th>
+                    <th scope="col" className="px-3.5 py-2.5">
+                      {t("dag.colAction")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle/70">
+                  {dag.nodes.map((node) => {
+                    const isSelected = selectedNodeId === node.id;
+                    const upstreamIds = dag.edges
+                      .filter((edge) => edge.target === node.id)
+                      .map((edge) => edge.source.slice(0, 8));
+                    return (
+                      <tr
+                        key={node.id}
+                        className={isSelected ? "bg-surface-secondary" : "hover:bg-surface-primary"}
+                      >
+                        <td className="px-3.5 py-3 align-top">
+                          <div className="font-mono text-[10px] text-gold-soft">
+                            {node.id.slice(0, 8)} · {node.origin_agent}
+                          </div>
+                          <div className="mt-1 max-w-xs text-ivory">{node.statement}</div>
+                        </td>
+                        <td className="px-3.5 py-3 align-top">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                              node.verification_status === "verified"
+                                ? "border-success/45 bg-success/10 text-success"
+                                : node.verification_status === "rejected"
+                                  ? "border-error/45 bg-error/10 text-error"
+                                  : "border-warning/45 bg-warning/10 text-warning"
+                            }`}
+                          >
+                            {node.verification_status === "verified" ? (
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            ) : node.verification_status === "rejected" ? (
+                              <XCircle className="h-3 w-3" aria-hidden="true" />
+                            ) : (
+                              <TriangleAlert className="h-3 w-3" aria-hidden="true" />
+                            )}
+                            {node.verification_status.replaceAll("_", " ")}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-3 align-top font-mono text-[11px] text-text-secondary">
+                          {node.evidence_ids.length > 0
+                            ? node.evidence_ids.map((id) => id.slice(0, 8)).join(", ")
+                            : t("dag.none")}
+                        </td>
+                        <td className="px-3.5 py-3 align-top font-mono text-[11px] text-text-secondary">
+                          {upstreamIds.length > 0 ? upstreamIds.join(", ") : t("dag.none")}
+                        </td>
+                        <td className="px-3.5 py-3 align-top font-mono text-[11px] text-text-secondary">
+                          {node.downstream_claim_ids.length > 0
+                            ? node.downstream_claim_ids.map((id) => id.slice(0, 8)).join(", ")
+                            : t("dag.none")}
+                        </td>
+                        <td className="px-3.5 py-3 align-top">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedNodeId(node.id)}
+                            className="ag-btn-secondary rounded-md px-2.5 py-1 text-[11px]"
+                          >
+                            {t("dag.inspect")}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           <aside className="ag-glass space-y-4 rounded-xl p-5 xl:col-span-4">
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">

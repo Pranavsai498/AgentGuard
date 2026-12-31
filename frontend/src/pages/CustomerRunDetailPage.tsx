@@ -18,6 +18,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import {
   ApiClientError,
@@ -28,9 +29,13 @@ import {
 import { AgentRingLiveView } from "../components/agentRing/AgentRingLiveView";
 import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer";
 import type { RingTopology } from "../components/agentRing/ringTypes";
+import { ClaimExplanationPanel } from "../components/ClaimExplanationPanel";
 import { RunChatPanel } from "../components/RunChatPanel";
+import { SpeakButton } from "../components/SpeakButton";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
+import { VoiceErrorReportPanel } from "../components/VoiceErrorReportPanel";
 import { useAuth } from "../contexts/AuthContext";
+import { nativeLanguageLabel } from "../lib/speech";
 import type { CustomerRunDetailResponse } from "../types/api";
 
 const ROLE_DESCRIPTIONS: Record<string, string> = {
@@ -132,6 +137,7 @@ interface CustomerRunDetailPageProps {
 }
 
 export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDetailPageProps) {
+  const { t } = useTranslation();
   const { executionId } = useParams<{ executionId: string }>();
   const auth = useAuth();
   const [run, setRun] = useState<CustomerRunDetailResponse | null>(null);
@@ -238,6 +244,8 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
   if (error) return <ErrorState title="Run lookup failed" message={error} onRetry={load} />;
   if (!run) return null;
 
+  const currentAccessToken = auth.accessToken;
+  const currentOrgId = auth.selectedOrg.org_id;
   const canReview =
     auth.selectedOrg.role === "customer" ||
     auth.selectedOrg.role === "admin" ||
@@ -555,23 +563,26 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
       <section className="ag-glass rounded-xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-xl font-normal text-ivory">Verified Answer</h2>
-          <button
-            type="button"
-            onClick={() => void handleCopyAnswer()}
-            className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
-          >
-            {copiedAnswer ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copy Answer
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <SpeakButton text={run.answer_text} />
+            <button
+              type="button"
+              onClick={() => void handleCopyAnswer()}
+              className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
+            >
+              {copiedAnswer ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy Answer
+                </>
+              )}
+            </button>
+          </div>
         </div>
         <div className="mt-3 whitespace-pre-wrap rounded-lg border border-border-strong bg-obsidian p-4 text-sm leading-relaxed text-ivory">
           {run.answer_text}
@@ -589,13 +600,20 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-error" aria-hidden="true" />
             <div className="min-w-0 flex-1">
-              <h2 className="font-heading text-sm font-semibold text-ivory">
-                Hidden Prompt-Injection Attempt Blocked ({run.injection_findings.length})
-              </h2>
-              <p className="mt-0.5 text-xs text-text-secondary">
-                AgentGuard isolated suspicious instructions inside your untrusted input as plain
-                data so they could not alter your answer. Logged safely to Security Log.
-              </p>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-heading text-sm font-semibold text-ivory">
+                    Hidden Prompt-Injection Attempt Blocked ({run.injection_findings.length})
+                  </h2>
+                  <p className="mt-0.5 text-xs text-text-secondary">
+                    AgentGuard isolated suspicious instructions inside your untrusted input as plain
+                    data so they could not alter your answer. Logged safely to Security Log.
+                  </p>
+                </div>
+                <SpeakButton
+                  text={`Warning: ${run.injection_findings.length} hidden prompt-injection attempt blocked and isolated as data.`}
+                />
+              </div>
               <div className="mt-3 space-y-2">
                 {run.injection_findings.map((finding, idx) => {
                   const origin = String(finding.origin ?? "untrusted_input");
@@ -847,6 +865,13 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     <span className="text-[11px] text-text-muted">
                       From {formatRoleLabel(cl.origin_agent)}
                     </span>
+                    {cl.detected_language ? (
+                      <span className="rounded border border-border-subtle bg-surface-primary px-1.5 py-0.5 text-[10px] text-text-secondary">
+                        {t("langBadge.detected", {
+                          lang: nativeLanguageLabel(cl.detected_language),
+                        })}
+                      </span>
+                    ) : null}
                     {latest ? (
                       <span className="rounded border border-border-subtle bg-surface-primary px-1.5 py-0.5 text-[10px] text-info">
                         {formatTierLabel(latest.tier)}
@@ -879,7 +904,10 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     <div className="font-heading text-[10px] font-semibold tracking-[0.08em] text-text-muted uppercase">
                       Claim ({formatRoleLabel(cl.origin_agent)})
                     </div>
-                    <p className="mt-1 whitespace-pre-wrap text-sm font-medium text-ivory">
+                    <p
+                      lang={cl.detected_language ?? "en"}
+                      className="mt-1 whitespace-pre-wrap text-sm font-medium text-ivory"
+                    >
                       {cl.statement}
                     </p>
                     {cl.original_statement && cl.original_statement !== cl.statement ? (
@@ -974,6 +1002,12 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                     ) : null}
                   </div>
                 ) : null}
+
+                <ClaimExplanationPanel
+                  accessToken={currentAccessToken}
+                  orgId={currentOrgId}
+                  claimId={cl.id}
+                />
               </div>
             );
           })}
@@ -1024,6 +1058,13 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           ) : null}
         </section>
       ) : null}
+
+      <VoiceErrorReportPanel
+        accessToken={auth.accessToken}
+        orgId={auth.selectedOrg.org_id}
+        executionId={run.execution_id}
+        showHistory={false}
+      />
 
       <RunChatPanel executionId={run.execution_id} title="Ask AI about this run" />
     </div>

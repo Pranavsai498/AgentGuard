@@ -1,4 +1,5 @@
 import type {
+  AccessibleClaimReportResponse,
   AnalyzeProvenanceResponse,
   ApiErrorResponse,
   AuditIntegrityResponse,
@@ -11,9 +12,12 @@ import type {
   CustomerRunListItem,
   CustomerTelemetryResponse,
   ExecutionSummaryResponse,
+  ExplanationMode,
   HealthResponse,
   IncidentReportResponse,
   LabExecutionDetailResponse,
+  LanguageDetectResponse,
+  LocalizedExplanationResponse,
   MeResponse,
   OrgOverviewResponse,
   OrganizationResponse,
@@ -26,6 +30,7 @@ import type {
   SupportedLanguageItem,
   UploadedFileResponse,
   UrlFetchResponse,
+  VoiceReportResponse,
 } from "../types/api";
 
 const DEFAULT_API_BASE_URL = "http://localhost:8000";
@@ -600,6 +605,79 @@ export async function fetchAdminShowcase(
 ): Promise<ShowcaseReplayItem[]> {
   return requestJson<ShowcaseReplayItem[]>(
     `/orgs/${encodeURIComponent(orgId)}/admin/showcase`,
+    { method: "GET" },
+    accessToken,
+  );
+}
+
+export async function detectTextLanguage(
+  accessToken: string,
+  text: string,
+): Promise<LanguageDetectResponse> {
+  return requestJson<LanguageDetectResponse>(
+    "/multilingual/detect",
+    { method: "POST", body: JSON.stringify({ text }) },
+    accessToken,
+  );
+}
+
+export async function explainClaimMultilingual(
+  accessToken: string,
+  orgId: string,
+  claimId: string,
+  payload: { language: SupportedLanguageCode; mode: ExplanationMode; force_refresh?: boolean },
+): Promise<LocalizedExplanationResponse> {
+  return requestJson<LocalizedExplanationResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/claims/${encodeURIComponent(claimId)}/explain`,
+    { method: "POST", body: JSON.stringify(payload) },
+    accessToken,
+    LONG_REQUEST_TIMEOUT_MS,
+  );
+}
+
+export async function fetchAccessibleClaimReport(
+  accessToken: string,
+  orgId: string,
+  claimId: string,
+  language: SupportedLanguageCode,
+  mode: ExplanationMode,
+): Promise<AccessibleClaimReportResponse> {
+  const qs = `language=${encodeURIComponent(language)}&mode=${encodeURIComponent(mode)}`;
+  return requestJson<AccessibleClaimReportResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/claims/${encodeURIComponent(claimId)}/accessible-report?${qs}`,
+    { method: "GET" },
+    accessToken,
+    LONG_REQUEST_TIMEOUT_MS,
+  );
+}
+
+export async function submitVoiceErrorReport(
+  accessToken: string,
+  orgId: string,
+  payload: {
+    transcript: string;
+    language_hint?: SupportedLanguageCode;
+    workflow_execution_id?: string | null;
+    claim_id?: string | null;
+    input_method: "voice" | "text";
+    edited_before_submit: boolean;
+    confirmed_by_user: boolean;
+  },
+): Promise<VoiceReportResponse> {
+  return requestJson<VoiceReportResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/incidents/voice-report`,
+    { method: "POST", body: JSON.stringify(payload) },
+    accessToken,
+    LONG_REQUEST_TIMEOUT_MS,
+  );
+}
+
+export async function listVoiceErrorReports(
+  accessToken: string,
+  orgId: string,
+): Promise<VoiceReportResponse[]> {
+  return requestJson<VoiceReportResponse[]>(
+    `/orgs/${encodeURIComponent(orgId)}/incidents/voice-reports?limit=50`,
     { method: "GET" },
     accessToken,
   );

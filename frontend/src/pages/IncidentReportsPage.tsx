@@ -2,7 +2,9 @@ import { CheckCircle2, ShieldAlert, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiClientError, listCustomerIncidents } from "../api/client";
+import { SpeakButton } from "../components/SpeakButton";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
+import { VoiceErrorReportPanel } from "../components/VoiceErrorReportPanel";
 import { useAuth } from "../contexts/AuthContext";
 import type { IncidentReportResponse } from "../types/api";
 
@@ -60,6 +62,12 @@ export function IncidentReportsPage() {
         </div>
       </div>
 
+      <VoiceErrorReportPanel
+        accessToken={auth.accessToken}
+        orgId={auth.selectedOrg.org_id}
+        showHistory={true}
+      />
+
       {incidents.length === 0 ? (
         <EmptyState
           title="No incidents recorded"
@@ -95,7 +103,10 @@ export function IncidentReportsPage() {
                 </Link>
               </div>
 
-              <p className="text-sm leading-relaxed text-ivory">{inc.plain_summary}</p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <p className="flex-1 text-sm leading-relaxed text-ivory">{inc.plain_summary}</p>
+                <SpeakButton text={inc.plain_summary} />
+              </div>
               <div className="rounded-lg border border-border-subtle bg-obsidian p-3 text-xs text-text-secondary">
                 <strong className="text-ivory">Detection Evidence:</strong>{" "}
                 {inc.detection_evidence}

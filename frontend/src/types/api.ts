@@ -308,6 +308,9 @@ export interface UploadedFileResponse {
   injection_flagged: boolean;
   injection_styles: string[];
   injection_reasons: string[];
+  detected_language?: SupportedLanguageCode;
+  detected_languages?: SupportedLanguageCode[];
+  is_mixed_language?: boolean;
   storage_backend: string;
   storage_path: string | null;
 }
@@ -322,6 +325,9 @@ export interface UrlFetchResponse {
   injection_flagged: boolean;
   injection_styles: string[];
   injection_reasons: string[];
+  detected_language?: SupportedLanguageCode;
+  detected_languages?: SupportedLanguageCode[];
+  is_mixed_language?: boolean;
 }
 
 export interface CustomerRunListItem {
@@ -388,6 +394,7 @@ export interface CustomerRunDetailResponse {
     id: string;
     origin_agent: string;
     statement: string;
+    detected_language?: SupportedLanguageCode;
     original_statement?: string | null;
     matched_source_sentence?: string | null;
     numeric_values: number[];
@@ -528,5 +535,86 @@ export interface ShowcaseReplayItem {
   has_incident: boolean;
   incident_summary: string | null;
   tokens_used: number;
+  created_at: string;
+}
+
+export type ExplanationMode = "simple" | "technical";
+
+export interface LanguageDetectResponse {
+  primary_language: SupportedLanguageCode;
+  detected_languages: SupportedLanguageCode[];
+  is_mixed: boolean;
+  script_ratios: Record<string, number>;
+  confidence: number;
+  injection_flagged: boolean;
+  injection_codes: string[];
+}
+
+export interface LocalizedExplanationResponse {
+  claim_id: string;
+  original_claim: string;
+  original_language: string;
+  target_language: SupportedLanguageCode;
+  explanation_mode: ExplanationMode;
+  explanation_text: string;
+  explanation_version: string;
+  ai_translated: boolean;
+  translation_uncertain: boolean;
+  model_used: string | null;
+}
+
+export interface AccessibleEvidenceRef {
+  evidence_id: string;
+  source_id: string;
+  source_type: string;
+  uri: string | null;
+  original_snippet: string;
+  sha256: string;
+}
+
+export interface AccessibleDependencyItem {
+  claim_id: string;
+  origin_agent: string;
+  statement: string;
+  dependency_type: string;
+  verification_status: string;
+}
+
+export interface AccessibleClaimReportResponse {
+  claim_id: string;
+  claim_short_id: string;
+  origin_agent: string;
+  original_claim: string;
+  original_language: string;
+  verification_status: string;
+  risk_level: "low" | "medium" | "high" | "critical" | string;
+  explanation: {
+    language: SupportedLanguageCode;
+    mode: ExplanationMode;
+    text: string;
+    ai_translated: boolean;
+    translation_uncertain: boolean;
+    model_used: string | null;
+    version: string;
+  };
+  evidence_references: AccessibleEvidenceRef[];
+  flagged_reasons: string[];
+  human_review_status: string;
+  recovery_status: string;
+  upstream_dependencies: AccessibleDependencyItem[];
+  downstream_dependencies: AccessibleDependencyItem[];
+}
+
+export interface VoiceReportResponse {
+  id: string;
+  org_id: string;
+  workflow_execution_id: string | null;
+  claim_id: string | null;
+  original_transcript: string;
+  detected_language: SupportedLanguageCode | string;
+  translated_summary: string | null;
+  input_method: "voice" | "text" | string;
+  edited_before_submit: boolean;
+  status: string;
   created_at: string;
 }

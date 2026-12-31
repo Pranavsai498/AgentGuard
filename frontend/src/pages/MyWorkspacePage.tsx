@@ -27,8 +27,10 @@ import {
 import { AgentRingLiveView } from "../components/agentRing/AgentRingLiveView";
 import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer";
 import type { RingTopology } from "../components/agentRing/ringTypes";
+import { SpeakButton } from "../components/SpeakButton";
 import { EmptyState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
+import { nativeLanguageLabel } from "../lib/speech";
 import type {
   CustomerRunDetailResponse,
   RuntimeMode,
@@ -552,6 +554,17 @@ export function MyWorkspacePage({
               >
                 <span className="truncate text-ivory">
                   {f.safe_filename} <span className="text-text-muted">({f.detected_type})</span>
+                  {f.detected_language ? (
+                    <span className="ml-1.5 rounded border border-border-subtle bg-obsidian px-1.5 py-0.5 text-[10px] text-gold-soft">
+                      {f.is_mixed_language && f.detected_languages && f.detected_languages.length > 1
+                        ? t("langBadge.mixed", {
+                            langs: f.detected_languages.map(nativeLanguageLabel).join(", "),
+                          })
+                        : t("langBadge.detected", {
+                            lang: nativeLanguageLabel(f.detected_language),
+                          })}
+                    </span>
+                  ) : null}
                   {f.injection_flagged ? (
                     <span className="ml-1.5 text-error">{t("workspace.injectionFlagged")}</span>
                   ) : null}
@@ -573,6 +586,17 @@ export function MyWorkspacePage({
               >
                 <span className="truncate text-ivory">
                   {u.final_url}
+                  {u.detected_language ? (
+                    <span className="ml-1.5 rounded border border-border-subtle bg-obsidian px-1.5 py-0.5 text-[10px] text-gold-soft">
+                      {u.is_mixed_language && u.detected_languages && u.detected_languages.length > 1
+                        ? t("langBadge.mixed", {
+                            langs: u.detected_languages.map(nativeLanguageLabel).join(", "),
+                          })
+                        : t("langBadge.detected", {
+                            lang: nativeLanguageLabel(u.detected_language),
+                          })}
+                    </span>
+                  ) : null}
                   {u.injection_flagged ? (
                     <span className="ml-1.5 text-error">{t("workspace.injectionFlagged")}</span>
                   ) : null}
@@ -659,6 +683,7 @@ export function MyWorkspacePage({
               <span className="rounded-full border border-border-subtle bg-obsidian px-2.5 py-0.5 font-mono text-[11px] text-text-secondary">
                 {latestRun.tokens_used.toLocaleString()} tok
               </span>
+              <SpeakButton text={latestRun.answer_text} />
               <button
                 type="button"
                 onClick={async () => {
