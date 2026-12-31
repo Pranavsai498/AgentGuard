@@ -1,5 +1,5 @@
 import { LogIn, LogOut, Menu, RefreshCw, Shield, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
@@ -18,16 +18,51 @@ interface SidebarLayoutProps {
 export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutProps) {
   const { t } = useTranslation();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileDrawerRef = useRef<HTMLElement | null>(null);
+  const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!mobileOpen) return;
+    mobileCloseBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMobileOpen(false);
+        mobileMenuBtnRef.current?.focus();
+        return;
+      }
+      if (event.key === "Tab" && mobileDrawerRef.current) {
+        const focusables = mobileDrawerRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), a[href], select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (!mobileDrawerRef.current.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
+    const mq =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(min-width: 1024px)")
+        : null;
+    const onResize = () => {
+      if (mq?.matches) setMobileOpen(false);
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    mq?.addEventListener("change", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      mq?.removeEventListener("change", onResize);
+    };
   }, [mobileOpen]);
   const auth = useAuth();
   const location = useLocation();
@@ -266,7 +301,10 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
             aria-hidden="true"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 flex w-72 flex-col border-r border-border-subtle bg-obsidian-secondary">
+          <aside
+            ref={mobileDrawerRef}
+            className="relative z-10 flex w-72 flex-col border-r border-border-subtle bg-obsidian-secondary"
+          >
             <div className="flex h-16 items-center justify-between border-b border-border-subtle px-5">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border-strong bg-surface-primary text-gold">
@@ -275,8 +313,12 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                 <span className="font-display text-lg text-ivory">AgentGuard</span>
               </div>
               <button
+                ref={mobileCloseBtnRef}
                 type="button"
-                onClick={() => setMobileOpen(false)}
+                onClick={() => {
+                  setMobileOpen(false);
+                  mobileMenuBtnRef.current?.focus();
+                }}
                 className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-primary hover:text-ivory"
                 aria-label={t("header.closeMenu")}
               >
@@ -294,6 +336,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
         <header className="sticky top-0 z-30 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-obsidian-secondary/95 px-4 py-3 backdrop-blur-sm sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
+              ref={mobileMenuBtnRef}
               type="button"
               onClick={() => setMobileOpen(true)}
               className="ag-btn-secondary rounded-lg p-2 lg:hidden"
@@ -354,7 +397,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               >
                 {auth.profile.memberships.map((m) => (
                   <option key={m.org_id} value={m.org_id}>
-                    {m.org_name} ({m.role})
+                    {m.org_name} ({roleLabel(m.role)})
                   </option>
                 ))}
               </select>

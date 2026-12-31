@@ -134,10 +134,12 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     expect(pause).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1); // Only the initial pre-speak cancel, NOT on Pause!
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     expect(resume).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1); // Still NOT canceled on Resume!
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(cancel).toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 
   it("switches claim explanation languages/modes without changing claim ID and renders accessible report", async () => {
@@ -221,7 +223,7 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
     await waitFor(() => expect(screen.getByText("period_mismatch")).toBeInTheDocument());
     expect(screen.getByText(fullClaimId)).toBeInTheDocument();
     expect(screen.getByText(/up-99990/i)).toBeInTheDocument();
-    expect(screen.getByText("awaiting_human_review")).toBeInTheDocument();
+    expect(screen.getByText("awaiting human review")).toBeInTheDocument();
   });
 
   it("handles unsupported mic fallback, permission denied, edit-before-submit, and never auto-submits", async () => {
@@ -424,8 +426,8 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
     render(<SpeakButton text="ఆదాయం $4.2M." language="te" />);
     fireEvent.click(screen.getByRole("button", { name: /Listen to this text/i }));
     expect(
-      screen.getByText(/No తెలుగు voice is installed on this device/i),
-    ).toBeInTheDocument();
+      screen.getAllByText(/No తెలుగు voice is installed on this device/i).length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it("manages modal focus, Escape close, and skip-to-main-content landmark", () => {

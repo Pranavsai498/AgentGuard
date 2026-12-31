@@ -243,6 +243,26 @@ export function MyWorkspacePage({
   }
 
   if (!auth.selectedOrg) {
+    if (auth.profileError) {
+      return (
+        <div
+          role="alert"
+          className="ag-glass rounded-xl border-error/45 p-8 text-center"
+        >
+          <h2 className="font-display text-2xl font-normal text-ivory">
+            {t("state.errorTitle")}
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-text-secondary">{auth.profileError}</p>
+          <button
+            type="button"
+            onClick={() => void auth.refreshProfile()}
+            className="ag-btn-primary mt-5 rounded-lg px-5 py-2.5 text-sm"
+          >
+            {t("state.retry")}
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="ag-glass rounded-xl p-8 text-center">
         <h2 className="font-display text-2xl font-normal text-ivory">
@@ -461,6 +481,7 @@ export function MyWorkspacePage({
             <div className="ag-metric-label">{t("workspace.pasteSources")}</div>
             <input
               type="text"
+              aria-label={t("workspace.sourceLabelPlaceholder")}
               value={pastedLabel}
               onChange={(e) => setPastedLabel(e.target.value)}
               onKeyDown={(e) => {
@@ -474,6 +495,7 @@ export function MyWorkspacePage({
             />
             <textarea
               rows={3}
+              aria-label={t("workspace.sourceTextPlaceholder")}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
               placeholder={t("workspace.sourceTextPlaceholder")}
@@ -512,7 +534,7 @@ export function MyWorkspacePage({
 
           <div className="space-y-3 rounded-lg border border-border-subtle bg-obsidian p-4">
             <div className="ag-metric-label">{t("workspace.uploadSection")}</div>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong bg-surface-primary px-3 py-3.5 text-xs text-text-secondary transition-colors hover:border-gold hover:text-ivory">
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong bg-surface-primary px-3 py-3.5 text-xs text-text-secondary transition-colors focus-within:border-gold focus-within:ring-2 focus-within:ring-gold hover:border-gold hover:text-ivory">
               <FileUp className="h-4 w-4 text-gold" aria-hidden="true" />
               <span>
                 {uploading ? t("workspace.uploading") : t("workspace.uploadLabel")}
@@ -522,12 +544,13 @@ export function MyWorkspacePage({
                 accept=".txt,.csv,.pdf,.docx"
                 onChange={(e) => void handleFileChange(e)}
                 disabled={uploading}
-                className="hidden"
+                className="sr-only"
               />
             </label>
             <div className="flex gap-2">
               <input
                 type="url"
+                aria-label="Public document URL"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -748,10 +771,11 @@ export function MyWorkspacePage({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <SpeakButton
+                  language="en"
                   text={
                     pendingApprovalGroups.length > 0
-                      ? `Warning: ${pendingApprovalGroups.length} item needs your approval before treating this output as verified.`
-                      : `Warning: ${latestRun.claims_flagged} claim flagged during verification.`
+                      ? `Warning: ${pendingApprovalGroups.length} item(s) need your approval before treating this output as verified.`
+                      : `Warning: ${latestRun.claims_flagged} claim(s) flagged during verification.`
                   }
                 />
                 <button

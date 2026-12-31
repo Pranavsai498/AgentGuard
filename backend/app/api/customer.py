@@ -76,8 +76,9 @@ class PastedSourceInput(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    label: NormalizedStr = Field(default="Pasted source", min_length=1, max_length=128)
-    text: NormalizedStr = Field(min_length=1, max_length=24_000)
+    label: str = Field(default="Pasted source", min_length=1, max_length=128)
+    # Keep raw str so fullwidth/zero-width homoglyphs survive into scan_untrusted_text().
+    text: str = Field(min_length=1, max_length=24_000)
 
 
 class UrlFetchRequest(BaseModel):
@@ -131,7 +132,8 @@ class CustomerRunCreateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    task_text: NormalizedStr = Field(min_length=5, max_length=16_000)
+    # Keep raw str so fullwidth/zero-width homoglyphs survive into scan_untrusted_text().
+    task_text: str = Field(min_length=5, max_length=16_000)
     protection_level: Literal["standard", "strict"] = "standard"
     sources: list[PastedSourceInput] = Field(default_factory=list, max_length=50)
     fetched_source_ids: list[str] = Field(default_factory=list, max_length=50)
@@ -1216,10 +1218,12 @@ def review_customer_claim(
     restored_statement: str | None = None
     if body.decision == "rejected" and claim.id in orig_claims_map:
         from app.security.claim_extractor import extract_numbers
+        from app.services.language_detection import detect_language
 
         current_statement = claim.statement
         restored_statement = str(orig_claims_map[claim.id])
         claim.statement = restored_statement
+        claim.detected_language = detect_language(restored_statement).primary_language
         claim.numeric_values = extract_numbers(restored_statement)[:32]
         answer = str(meta.get("final_answer") or "")
         if current_statement and current_statement in answer:
@@ -1242,6 +1246,14 @@ def review_customer_claim(
             if rebuilt:
                 meta["final_answer"] = rebuilt[:6000]
         restored_original = True
+
+    # Invalidate cached localized explanations whenever claim text or review status changes.
+    from app.models.entities import LocalizedExplanation
+
+    db.query(LocalizedExplanation).filter(
+        LocalizedExplanation.org_id == principal.org_id,
+        LocalizedExplanation.claim_id == claim.id,
+    ).delete(synchronize_session=False)
 
     claim.verification_status = body.decision
     rationale = body.rationale or (

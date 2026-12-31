@@ -285,14 +285,6 @@ export function SplitScreenDemo({
         </button>
         <button
           type="button"
-          onClick={() => void handleReplayRecorded()}
-          disabled={running}
-          className="ag-btn-secondary rounded-lg px-3.5 py-2 text-xs disabled:opacity-50"
-        >
-          Replay Recorded Run
-        </button>
-        <button
-          type="button"
           onClick={() => {
             setSourceText(DEFAULT_SOURCE);
             setAgentDraft(DEFAULT_DRAFT);

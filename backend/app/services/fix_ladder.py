@@ -621,7 +621,17 @@ def run_fix_ladder(
             execution.run_metadata = prior_meta
 
             if target_claim.id not in removed_claim_ids:
+                from app.models.entities import LocalizedExplanation
+                from app.services.language_detection import detect_language
+
                 target_claim.statement = repaired_statement
+                target_claim.detected_language = detect_language(
+                    repaired_statement
+                ).primary_language
+                db.query(LocalizedExplanation).filter(
+                    LocalizedExplanation.org_id == org_id,
+                    LocalizedExplanation.claim_id == target_claim.id,
+                ).delete(synchronize_session=False)
                 if grounded_snippet is not None:
                     from app.security.claim_extractor import extract_numbers
 

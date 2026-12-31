@@ -12,6 +12,12 @@ import re
 from dataclasses import dataclass, field
 
 from app.security.safe_math import safe_eval_arithmetic
+from app.services.indic_text import (
+    GROUPED_NUM_BODY,
+    SENTENCE_OR_LINE_SPLIT_RE,
+    WORD_TOKEN_RE,
+    normalize_indic_digits,
+)
 
 _MONTH_MAP: dict[str, int] = {
     "jan": 1,
@@ -66,6 +72,24 @@ _UNIT_SCALES: dict[str, float] = {
     "crore": 10_000_000.0,
     "crores": 10_000_000.0,
     "cr": 10_000_000.0,
+    # Telugu scales: thousand, lakh, crore
+    "\u0c35\u0c47\u0c2f\u0c3f": 1_000.0,
+    "\u0c35\u0c47\u0c32\u0c41": 1_000.0,
+    "\u0c32\u0c15\u0c4d\u0c37": 100_000.0,
+    "\u0c32\u0c15\u0c4d\u0c37\u0c32\u0c41": 100_000.0,
+    "\u0c15\u0c4b\u0c1f\u0c3f": 10_000_000.0,
+    "\u0c15\u0c4b\u0c1f\u0c4d\u0c32\u0c41": 10_000_000.0,
+    # Hindi scales: thousand, lakh, crore, billion(arab)
+    "\u0939\u091c\u093e\u0930": 1_000.0,
+    "\u0939\u091c\u093c\u093e\u0930": 1_000.0,
+    "\u0932\u093e\u0916": 100_000.0,
+    "\u0915\u0930\u094b\u0921\u093c": 10_000_000.0,
+    "\u0915\u0930\u094b\u0921": 10_000_000.0,
+    "\u0905\u0930\u092c": 1_000_000_000.0,
+    # Tamil scales: thousand, lakh, crore
+    "\u0b86\u0baf\u0bbf\u0bb0\u0bae\u0bcd": 1_000.0,
+    "\u0bb2\u0b9f\u0bcd\u0b9a\u0bae\u0bcd": 100_000.0,
+    "\u0b95\u0bcb\u0b9f\u0bbf": 10_000_000.0,
 }
 
 _CURRENCY_MAP: dict[str, str] = {
@@ -81,12 +105,16 @@ _CURRENCY_MAP: dict[str, str] = {
     "inr": "INR",
 }
 
+_INDIC_UNIT_ALT = "|".join(
+    sorted((k for k in _UNIT_SCALES if not k.isascii()), key=len, reverse=True)
+)
 _QUANTITY_RE = re.compile(
     r"(?<![A-Za-z0-9_])"
     r"(?P<sign>-)?"
     r"(?P<curr>\$|€|£|₹|\b(?:USD|EUR|GBP|INR|Rs\.?)\s*)?"
-    r"(?P<num>(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
-    r"(?P<unit>\s*(?:%|percent(?:age)?|crores?|lakhs?|billion|million|thousand|bn|mn|cr|lac|[KMB])"
+    rf"(?P<num>{GROUPED_NUM_BODY})"
+    r"(?P<unit>\s*(?:%|percent(?:age)?|crores?|lakhs?|billion|million|thousand|bn|mn|cr|lac|"
+    rf"{_INDIC_UNIT_ALT}|[KMB])"
     r"(?![A-Za-z]))?",
     re.IGNORECASE,
 )
@@ -429,7 +457,7 @@ def _clause_is_historical(
 def _split_source_clauses(source_text: str) -> list[str]:
     """Split source prose into sentence, parenthetical, and multi-metric sub-clauses."""
     clauses: list[str] = []
-    for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", source_text):
+    for raw_sent in SENTENCE_OR_LINE_SPLIT_RE.split(normalize_indic_digits(source_text)):
         sent = " ".join(raw_sent.split()).strip()
         if len(sent) < 6:
             continue
@@ -660,6 +688,8 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
     """Strictly verify claim dates, periods, scaled quantities/units, metrics, and entities."""
     reasons: list[str] = []
     plain_notes: list[str] = []
+    claim_text = normalize_indic_digits(claim_text)
+    source_text = normalize_indic_digits(source_text)
     clauses = _split_source_clauses(source_text)
     if not clauses:
         return StructuredCheckResult(
@@ -699,13 +729,13 @@ def check_structured_claim(*, claim_text: str, source_text: str) -> StructuredCh
     # Pick best matching sentence for UI display & metric/period comparison.
     claim_words = {
         t
-        for t in re.findall(r"[a-z0-9]{2,}", claim_text.lower())
+        for t in WORD_TOKEN_RE.findall(claim_text.lower())
         if t not in {"the", "and", "was", "were", "for", "with", "that", "from", "this", "in", "on"}
     }
     best_clause = clauses[0]
     best_score = -1.0
     for cl, cq, cm, cp in clause_data:
-        words = set(re.findall(r"[a-z0-9]{2,}", cl.lower()))
+        words = set(WORD_TOKEN_RE.findall(cl.lower()))
         score = len(claim_words.intersection(words))
         if claim_metrics.intersection(cm):
             score += 4

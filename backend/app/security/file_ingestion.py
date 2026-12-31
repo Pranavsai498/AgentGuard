@@ -71,6 +71,13 @@ def _sanitize_filename(filename: str) -> str:
     return f"{stem[:max_stem]}{suffix}"
 
 
+def _sanitize_display_filename(filename: str) -> str:
+    """Keep Unicode (Indic) filenames readable for labels while stripping control/path chars."""
+    base = Path(filename).name.strip() or "upload.txt"
+    cleaned = "".join(ch for ch in base if ch.isprintable() and ch not in '/\\:*?"<>|').strip()
+    return cleaned[:96] or "upload.txt"
+
+
 def _extract_pdf_text(raw: bytes) -> tuple[str, int]:
     if not raw.startswith(b"%PDF-"):
         raise FileValidationError("PDF file failed magic-byte check (expected %PDF- header).")
@@ -311,15 +318,17 @@ def validate_and_ingest_file(
     if not raw_text.strip():
         raise FileValidationError("Uploaded file contained no extractable text.")
 
+    # Scan raw unstripped, un-normalized text BEFORE NFKC/strip destroys obfuscation signals.
+    scan = scan_untrusted_text(raw_text)
     normalized_full = unicodedata.normalize("NFKC", raw_text).strip()
     if len(normalized_full) > MAX_EXTRACTED_CHARS:
         raise FileValidationError(
             f"File is too long to verify completely (max {MAX_EXTRACTED_CHARS:,} characters). "
             "Please split it."
         )
-    scan = scan_untrusted_text(normalized_full)
     lang_info = detect_language(normalized_full)
     normalized = normalized_full
+    display_name = _sanitize_display_filename(filename)
     file_id = str(uuid4())
     storage_backend, storage_path = _upload_to_private_supabase_bucket(
         settings=settings,
@@ -331,7 +340,7 @@ def validate_and_ingest_file(
     )
     return IngestedFileResult(
         file_id=file_id,
-        safe_filename=safe_name,
+        safe_filename=display_name,
         detected_type=detected_type,
         byte_length=len(raw_bytes),
         page_count=page_count,

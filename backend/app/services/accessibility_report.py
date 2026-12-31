@@ -16,6 +16,7 @@ from app.models.entities import (
     IncidentReport,
     VerificationResultRecord,
 )
+from app.services.indic_text import GROUPED_NUM_BODY, normalize_indic_digits
 from app.services.llm_gateway import LiteLLMGateway
 from app.services.multilingual_explanation import (
     ExplanationMode,
@@ -33,7 +34,8 @@ def _find_source_location(snippet: str, claim_statement: str) -> dict[str, int] 
     idx = lower_snip.find(clean_claim.lower()[:80]) if clean_claim else -1
     match_len = min(len(clean_claim), 80) if idx >= 0 else 0
     if idx < 0:
-        for num in re.findall(r"\$?\d+(?:,\d{3})*(?:\.\d+)?%?", clean_claim):
+        norm_claim = normalize_indic_digits(clean_claim)
+        for num in re.findall(rf"[\$\u20b9\u20ac\u00a3]?{GROUPED_NUM_BODY}%?", norm_claim):
             pos = snippet.find(num)
             if pos >= 0:
                 idx = pos
@@ -82,9 +84,14 @@ def build_accessible_claim_report(
         .scalars()
         .all()
     )
-    latest = verifs[0] if verifs else None
     human_review = next((v for v in verifs if v.tier == "human_review"), None)
-    reason_codes = list(latest.reason_codes) if latest and latest.reason_codes else []
+    # Aggregate reason codes across ALL tiers so human_review never hides prior security alerts.
+    aggregated_codes: list[str] = []
+    for v in verifs:
+        for code in v.reason_codes or []:
+            if code not in aggregated_codes:
+                aggregated_codes.append(code)
+    reason_codes = aggregated_codes
 
     ev_ids = [str(eid) for eid in (claim.evidence_ids or [])]
     ev_rows = (
@@ -147,6 +154,7 @@ def build_accessible_claim_report(
         mode=mode,
         settings=settings,
         gateway=gateway,
+        allow_write=False,
     )
 
     return {

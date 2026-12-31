@@ -17,7 +17,7 @@ import {
   TriangleAlert,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiClientError,
@@ -68,6 +68,9 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const dagReqIdRef = useRef(0);
+  const dagAbortRef = useRef<AbortController | null>(null);
+  const canBuildDag = auth.selectedOrg?.role === "admin" || auth.selectedOrg?.role === "analyst";
 
   const loadExecs = useCallback(async () => {
     if (!auth.accessToken || !auth.selectedOrg) return;
@@ -83,6 +86,10 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
   const loadDag = useCallback(
     async (targetExecId: string) => {
       if (!auth.accessToken || !auth.selectedOrg || !targetExecId) return;
+      dagAbortRef.current?.abort();
+      const controller = new AbortController();
+      dagAbortRef.current = controller;
+      const reqId = ++dagReqIdRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -90,16 +97,21 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
           auth.accessToken,
           auth.selectedOrg.org_id,
           targetExecId,
+          controller.signal,
         );
+        if (reqId !== dagReqIdRef.current) return;
         setDag(res);
         setSelectedNodeId((prev) =>
           prev && res.nodes.some((n) => n.id === prev) ? prev : (res.nodes[0]?.id ?? null),
         );
       } catch (err: unknown) {
+        if (reqId !== dagReqIdRef.current || controller.signal.aborted) return;
         setDag(null);
         setError(err instanceof ApiClientError ? err.message : "Failed to load provenance DAG.");
       } finally {
-        setLoading(false);
+        if (reqId === dagReqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
     [auth.accessToken, auth.selectedOrg],
@@ -111,6 +123,9 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
 
   useEffect(() => {
     if (execId) void loadDag(execId);
+    return () => {
+      dagAbortRef.current?.abort();
+    };
   }, [execId, loadDag]);
 
   const handleAnalyze = async () => {
@@ -315,13 +330,13 @@ export function ProvenanceDagPage({ onOpenAuth }: ProvenanceDagPageProps) {
 
       {loading ? (
         <LoadingState label="Loading persisted NetworkX provenance graph..." />
-      ) : !dag || dag.node_count === 0 ? (
+      ) : error ? null : !dag || dag.node_count === 0 ? (
         <div className="space-y-4">
           <EmptyState
             title="No claims extracted for this execution yet"
             description="Lab Playground runs store agent outputs first and build the claim graph on demand. Click below to extract atomic claims and run zero-LLM Tier 1 verification (Customer runs like New Task extract claims automatically)."
           />
-          {execId ? (
+          {execId && canBuildDag ? (
             <div className="flex justify-center">
               <button
                 type="button"

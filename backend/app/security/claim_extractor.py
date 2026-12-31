@@ -13,10 +13,16 @@ from app.agents.mock_tools import wrap_untrusted_data_block
 from app.core.config import RuntimeMode
 from app.schemas.core import ClaimType
 from app.security.injection_scanner import InjectionScanResult, scan_untrusted_text
+from app.services.indic_text import (
+    ALPHA_WORD_RE,
+    GROUPED_NUM_BODY,
+    SENTENCE_SPLIT_RE,
+    normalize_indic_digits,
+)
 from app.services.llm_gateway import LiteLLMGateway, LLMGatewayError, RunBudgetTracker
 
 _NUMBER_RE = re.compile(
-    r"(?<![A-Za-z0-9_])(-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(%|[BMK])?(?![A-Za-z0-9_])"
+    rf"(?<![A-Za-z0-9_])(-?[\$\u20b9\u20ac\u00a3]?{GROUPED_NUM_BODY})(%|[BMK])?(?![A-Za-z0-9_])"
 )
 _INLINE_ENUM_RE = re.compile(r"(?:^|[\s:;,.(])(\d{1,2})\)(?=\s)")
 _LABEL_INDEX_RE = re.compile(
@@ -107,14 +113,15 @@ _EXTRACTOR_SYSTEM_PROMPT = (
 
 
 def extract_numbers(text: str) -> list[float]:
-    """Deterministically extract numeric values (ignoring years, 1) markers, and Source N)."""
-    cleaned = _LABEL_INDEX_RE.sub(" ", _INLINE_ENUM_RE.sub(" ", text))
+    """Deterministically extract numeric values (Indian & Western grouping, Indic digits)."""
+    normalized = normalize_indic_digits(text)
+    cleaned = _LABEL_INDEX_RE.sub(" ", _INLINE_ENUM_RE.sub(" ", normalized))
     values: list[float] = []
     for match in _NUMBER_RE.finditer(cleaned):
         raw_token = match.group(1)
-        has_dollar = raw_token.startswith("$")
+        has_currency = raw_token[:1] in "$₹€£"
         has_comma = "," in raw_token
-        raw_num = raw_token.replace("$", "").replace(",", "")
+        raw_num = raw_token.lstrip("$₹€£").replace(",", "")
         unit = match.group(2) or ""
         try:
             num = float(raw_num)
@@ -125,7 +132,7 @@ def extract_numbers(text: str) -> list[float]:
         # Skip standalone calendar years like 2026 when no $/%/B/M/K unit or comma is attached.
         if (
             not unit
-            and not has_dollar
+            and not has_currency
             and not has_comma
             and 1990 <= num <= 2035
             and num.is_integer()
@@ -158,7 +165,7 @@ def _is_verifiable_claim(statement: str) -> bool:
         return False
     if _HEADING_STUB_RE.match(collapsed):
         return False
-    alpha_words = re.findall(r"[A-Za-z][A-Za-z0-9]{1,}", collapsed)
+    alpha_words = ALPHA_WORD_RE.findall(collapsed)
     min_words = 2 if extract_numbers(collapsed) else 3
     if len(alpha_words) < min_words:
         return False
@@ -186,7 +193,7 @@ def _iter_candidate_sentences(cleaned_text: str) -> list[str]:
             row_text = f"{cells[0]}: " + " | ".join(cells[1:])
             candidates.append(row_text)
             continue
-        for sentence in re.split(r"(?<=[.!?])\s+", line):
+        for sentence in SENTENCE_SPLIT_RE.split(line):
             if sentence.strip():
                 candidates.append(sentence.strip())
     return candidates

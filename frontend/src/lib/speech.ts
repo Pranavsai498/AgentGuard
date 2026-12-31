@@ -24,13 +24,18 @@ export function isTtsSupported(): boolean {
   return (
     typeof window !== "undefined" &&
     typeof window.speechSynthesis !== "undefined" &&
-    window.speechSynthesis !== null
+    window.speechSynthesis !== null &&
+    typeof window.speechSynthesis.speak === "function" &&
+    typeof SpeechSynthesisUtterance !== "undefined"
   );
 }
 
 export function findVoiceForLocale(locale: string): SpeechSynthesisVoice | null {
   if (!isTtsSupported()) return null;
-  const voices = window.speechSynthesis.getVoices();
+  const voices =
+    typeof window.speechSynthesis.getVoices === "function"
+      ? window.speechSynthesis.getVoices()
+      : [];
   if (!voices.length) return null;
   const norm = locale.toLowerCase();
   const base = norm.split("-", 1)[0];
@@ -42,11 +47,45 @@ export function findVoiceForLocale(locale: string): SpeechSynthesisVoice | null 
   );
 }
 
+export function subscribeVoicesChanged(listener: () => void): () => void {
+  if (!isTtsSupported() || typeof window.speechSynthesis.addEventListener !== "function") {
+    return () => undefined;
+  }
+  window.speechSynthesis.addEventListener("voiceschanged", listener);
+  return () => {
+    window.speechSynthesis.removeEventListener("voiceschanged", listener);
+  };
+}
+
+// Shared owner coordination across multiple SpeakButton instances using the global TTS queue.
+let activeOwnerId: symbol | null = null;
+let activeOwnerReset: (() => void) | null = null;
+
+export function claimTtsOwnership(ownerId: symbol, resetFn: () => void): void {
+  if (activeOwnerId !== null && activeOwnerId !== ownerId) {
+    activeOwnerReset?.();
+  }
+  activeOwnerId = ownerId;
+  activeOwnerReset = resetFn;
+}
+
+export function releaseTtsOwnership(ownerId: symbol): void {
+  if (activeOwnerId === ownerId) {
+    activeOwnerId = null;
+    activeOwnerReset = null;
+  }
+}
+
+export function isTtsOwner(ownerId: symbol): boolean {
+  return activeOwnerId === ownerId;
+}
+
 export interface BrowserSpeechRecognitionResultItem {
   transcript: string;
 }
 
 export interface BrowserSpeechRecognitionEvent {
+  resultIndex?: number;
   results: ArrayLike<{
     isFinal?: boolean;
     0?: BrowserSpeechRecognitionResultItem;
@@ -66,6 +105,7 @@ export interface BrowserSpeechRecognition {
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;

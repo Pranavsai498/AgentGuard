@@ -9,9 +9,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from app.services.indic_text import (
+    GROUPED_NUM_BODY,
+    SENTENCE_OR_LINE_SPLIT_RE,
+    WORD_TOKEN_RE,
+    normalize_indic_digits,
+)
 from app.services.planner_router import RunPlanSchema, detect_requested_output
 
-_NUM_RE = re.compile(r"(?:\$|€|£)?-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?")
+_NUM_RE = re.compile(rf"(?:\$|€|£|₹)?-?{GROUPED_NUM_BODY}%?")
 _PERIOD_TOKEN_RE = re.compile(
     r"\b(?:q[1-4]|fy\d{2,4}|20\d{2}|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b", re.I
 )
@@ -19,7 +25,13 @@ _PERIOD_TOKEN_RE = re.compile(
 
 def _normalize_num_token(raw: str) -> float | None:
     cleaned = (
-        raw.replace("$", "").replace("€", "").replace("£", "").replace(",", "").replace("%", "")
+        normalize_indic_digits(raw)
+        .replace("$", "")
+        .replace("€", "")
+        .replace("£", "")
+        .replace("₹", "")
+        .replace(",", "")
+        .replace("%", "")
     )
     try:
         return float(cleaned)
@@ -237,7 +249,7 @@ def check_plan_alignment(
 
 
 def _metric_topic_words(text: str) -> set[str]:
-    return {tok for tok in re.findall(r"[a-z0-9]{2,}", text.lower()) if tok not in _STOP_WORDS}
+    return {tok for tok in WORD_TOKEN_RE.findall(text.lower()) if tok not in _STOP_WORDS}
 
 
 def detect_source_conflicts(source_texts: list[tuple[str, str]]) -> list[MistakeFinding]:
@@ -245,7 +257,7 @@ def detect_source_conflicts(source_texts: list[tuple[str, str]]) -> list[Mistake
     findings: list[MistakeFinding] = []
     facts: list[tuple[str, str, set[str], list[str], set[float], set[str]]] = []
     for label, text in source_texts:
-        for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", text):
+        for raw_sent in SENTENCE_OR_LINE_SPLIT_RE.split(normalize_indic_digits(text)):
             sent = " ".join(raw_sent.split()).strip()
             nums = _NUM_RE.findall(sent)
             norm_nums = {v for n in nums if (v := _normalize_num_token(n)) is not None}
@@ -342,7 +354,7 @@ def find_best_grounding_snippet(
         return None
     best: tuple[int, str, str] | None = None
     for src_id, text in sources:
-        for raw_sent in re.split(r"(?<=[.!?])\s+|\n+", text):
+        for raw_sent in SENTENCE_OR_LINE_SPLIT_RE.split(text):
             sent = " ".join(raw_sent.split()).strip()
             if len(sent) < 10:
                 continue

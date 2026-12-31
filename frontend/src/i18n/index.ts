@@ -27,7 +27,7 @@ const SUPPORTED_SET = new Set<string>(SUPPORTED_LANGUAGES.map((l) => l.code));
 
 export function normalizeLanguageCode(raw: string | null | undefined): SupportedLanguageCode {
   if (!raw) return "en";
-  const cleaned = raw.trim().toLowerCase().split("-", 1)[0];
+  const cleaned = raw.trim().toLowerCase().split(/[-_]/, 1)[0];
   return SUPPORTED_SET.has(cleaned) ? (cleaned as SupportedLanguageCode) : "en";
 }
 

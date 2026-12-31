@@ -48,6 +48,7 @@ from app.security.safe_math import extract_pure_arithmetic_task, format_numeric_
 from app.services.audit import append_audit_log
 from app.services.execution_events import ExecutionBroker
 from app.services.fix_ladder import run_fix_ladder
+from app.services.indic_text import SENTENCE_OR_LINE_SPLIT_RE, WORD_TOKEN_RE
 from app.services.language_detection import detect_language
 from app.services.llm_gateway import LiteLLMGateway, RunBudgetTracker
 from app.services.mistake_detector import (
@@ -61,7 +62,7 @@ from app.services.quotas import record_tokens_used
 from app.services.tier1_verifier import Tier1Verifier
 from app.services.tier2_verifier import Tier2Verifier
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE_SPLIT_RE = SENTENCE_OR_LINE_SPLIT_RE
 
 
 @dataclass(frozen=True)
@@ -228,12 +229,12 @@ def _execute_mock_step(
     sent_pairs = _extract_source_sentences(sources)
     task_tokens = {
         tok
-        for tok in re.findall(r"[a-z0-9]{3,}", task_text.lower())
+        for tok in WORD_TOKEN_RE.findall(task_text.lower())
         if tok not in {"the", "and", "for", "with", "that", "from", "this", "what", "show"}
     }
     scored: list[tuple[int, SourceEntry, str]] = []
     for src, sent in sent_pairs:
-        sent_tokens = set(re.findall(r"[a-z0-9]{3,}", sent.lower()))
+        sent_tokens = set(WORD_TOKEN_RE.findall(sent.lower()))
         overlap = len(task_tokens.intersection(sent_tokens))
         has_num = 1 if re.search(r"\d", sent) else 0
         scored.append((overlap * 3 + has_num, src, sent))
@@ -319,7 +320,7 @@ def match_rerun_claims_by_similarity(
     """Match old descendant claims to rerun statements by Jaccard token overlap (1-to-1)."""
 
     def _toks(txt: str) -> set[str]:
-        return {w for w in re.findall(r"[a-z0-9]{2,}", txt.lower())}
+        return set(WORD_TOKEN_RE.findall(txt.lower()))
 
     matched_map: dict[str, str] = {}
     used_new_indices: set[int] = set()
@@ -1731,8 +1732,15 @@ def _execute_customer_run_inner(
                 all_ok = False
                 continue
             c_row.statement = replacement_stmt
+            c_row.detected_language = detect_language(replacement_stmt).primary_language
             c_row.numeric_values = extract_numbers(replacement_stmt)[:32]
             c_row.agent_execution_id = rerun_exec.id
+            from app.models.entities import LocalizedExplanation
+
+            db.query(LocalizedExplanation).filter(
+                LocalizedExplanation.org_id == org_id,
+                LocalizedExplanation.claim_id == c_row.id,
+            ).delete(synchronize_session=False)
             if not c_row.evidence_ids and evidence_text_map:
                 c_row.evidence_ids = list(evidence_text_map.keys())[:1]
             t1_re, _be = tier1_verifier.verify_claim(
@@ -1820,6 +1828,9 @@ def _execute_customer_run_inner(
         # Recompute real post-fix counts from persisted claim rows (fixes stale pre-fix counts).
         verified_count = sum(1 for c in all_claim_rows if c.verification_status == "verified")
         flagged_count = len(all_claim_rows) - verified_count
+    elif flagged_count == 0 and len(all_claim_rows) == 0 and sources:
+        protection_status = "needs_attention"
+        calm_message = "No verifiable factual claims were extracted from your sources."
     elif flagged_count == 0:
         protection_status = "clean"
         calm_message = f"Checked {len(all_claim_rows)} claims against your sources: all verified."

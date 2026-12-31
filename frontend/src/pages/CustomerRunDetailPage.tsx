@@ -17,7 +17,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router-dom";
 import {
@@ -150,22 +150,41 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const [expandedClaims, setExpandedClaims] = useState<Record<string, boolean>>({});
   const [showSources, setShowSources] = useState(false);
+  const loadReqIdRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
     if (!auth.accessToken || !auth.selectedOrg || !executionId) return;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const reqId = ++loadReqIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      setRun(await getCustomerRunDetail(auth.accessToken, auth.selectedOrg.org_id, executionId));
+      const detail = await getCustomerRunDetail(
+        auth.accessToken,
+        auth.selectedOrg.org_id,
+        executionId,
+        controller.signal,
+      );
+      if (reqId !== loadReqIdRef.current) return;
+      setRun(detail);
     } catch (err: unknown) {
+      if (reqId !== loadReqIdRef.current || controller.signal.aborted) return;
       setError(err instanceof ApiClientError ? err.message : "Could not load run.");
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [auth.accessToken, auth.selectedOrg, executionId]);
 
   useEffect(() => {
     void load();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [load]);
 
   const handleReviewGroup = async (claimIds: string[], decision: "verified" | "rejected") => {
@@ -359,6 +378,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <SpeakButton
+              language="en"
               text={`Run stopped at step ${typeof run.failed_at_step_order === "number" ? run.failed_at_step_order + 1 : "unknown"} and is not verified. ${run.error_message ?? "Completed steps were saved safely."}`}
             />
             {canReview ? (
@@ -403,6 +423,20 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             </Link>
           ) : null}
         </div>
+      ) : run.claims_total === 0 && run.claims_flagged === 0 && run.status === "completed" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-info/40 bg-info/10 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <FileText className="mt-0.5 h-5 w-5 shrink-0 text-info" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold text-ivory">
+                {run.calm_message ?? "No verifiable factual claims were extracted from your sources."}
+              </p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Inspect the answer and attached sources directly before relying on it.
+              </p>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-warning/45 bg-warning/10 px-5 py-4">
           <div className="flex items-start gap-3">
@@ -420,9 +454,10 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             </div>
           </div>
           <SpeakButton
+            language="en"
             text={
               pendingApprovalGroups.length > 0
-                ? `Warning: ${pendingApprovalGroups.length} item needs your approval before treating this output as verified.`
+                ? `Warning: ${pendingApprovalGroups.length} item(s) need your approval before treating this output as verified.`
                 : `Warning: ${run.claims_flagged} of ${run.claims_total} claims were rejected or remain unverified.`
             }
           />
@@ -454,7 +489,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           <div className="mt-3.5 space-y-2.5">
             {pendingApprovalGroups.map(({ representative: cl, claimIds }) => {
               const latest = latestVerifByClaim.get(cl.id);
-              const busy = reviewingClaimId === claimIds[0];
+              const busy = reviewingClaimId !== null;
               return (
                 <div
                   key={cl.id}
@@ -627,6 +662,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                   </p>
                 </div>
                 <SpeakButton
+                  language="en"
                   text={`Warning: ${run.injection_findings.length} hidden prompt-injection attempt blocked and isolated as data.`}
                 />
               </div>
@@ -862,7 +898,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         <div className="mt-3.5 space-y-2.5">
           {run.claims.map((cl) => {
             const latest = latestVerifByClaim.get(cl.id);
-            const busy = reviewingClaimId === cl.id;
+            const busy = reviewingClaimId !== null;
             const humanReviewed = latest?.tier === "human_review";
             const showTech = Boolean(expandedClaims[cl.id]);
             const sourceLabels = cl.evidence_ids
@@ -924,7 +960,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                       Claim ({formatRoleLabel(cl.origin_agent)})
                     </div>
                     <p
-                      lang={cl.detected_language ?? "en"}
+                      lang={cl.detected_language || undefined}
                       className="mt-1 whitespace-pre-wrap text-sm font-medium text-ivory"
                     >
                       {cl.statement}

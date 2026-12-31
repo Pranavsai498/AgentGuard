@@ -180,8 +180,41 @@ def _build_pinned_request(
     return pinned_url, headers, extensions
 
 
+def _detect_charset(raw_bytes: bytes, content_type: str) -> str:
+    """Resolve response charset from Content-Type, BOM, or HTML meta charset before UTF-8."""
+    import codecs
+    import re
+
+    ct_match = re.search(r"charset\s*=\s*['\"]?([A-Za-z0-9._-]+)", content_type, re.IGNORECASE)
+    if ct_match:
+        cand = ct_match.group(1)
+        try:
+            codecs.lookup(cand)
+            return cand
+        except LookupError:
+            pass
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if "html" in content_type.lower():
+        head = raw_bytes[:2048].decode("ascii", errors="ignore")
+        meta_match = re.search(
+            r"<meta[^>]+charset\s*=\s*['\"]?([A-Za-z0-9._-]+)", head, re.IGNORECASE
+        )
+        if meta_match:
+            cand = meta_match.group(1)
+            try:
+                codecs.lookup(cand)
+                return cand
+            except LookupError:
+                pass
+    return "utf-8"
+
+
 def _extract_readable_text(raw_bytes: bytes, content_type: str) -> str:
-    decoded = raw_bytes.decode("utf-8", errors="replace")
+    charset = _detect_charset(raw_bytes, content_type)
+    decoded = raw_bytes.decode(charset, errors="replace")
     if "html" in content_type.lower():
         parser = _HtmlTextExtractor()
         parser.feed(decoded)
@@ -253,7 +286,8 @@ def fetch_url_safely(
                 if response.status_code >= 400:
                     raise UrlFetchError(f"Remote URL returned HTTP {response.status_code}.")
 
-                ctype = response.headers.get("content-type", "text/plain").split(";", 1)[0].strip()
+                raw_ctype = response.headers.get("content-type", "text/plain")
+                ctype = raw_ctype.split(";", 1)[0].strip()
                 if not any(ctype.lower().startswith(p) for p in _ALLOWED_CONTENT_PREFIXES):
                     raise UrlFetchError(f"Unsupported remote content-type '{ctype}'.")
 
@@ -266,14 +300,15 @@ def fetch_url_safely(
                     chunks.append(chunk)
                 raw = b"".join(chunks)
 
-                raw_text = _extract_readable_text(raw, ctype)
+                raw_text = _extract_readable_text(raw, raw_ctype)
+                # Scan raw unstripped, un-normalized text BEFORE NFKC/strip destroys signals.
+                scan = scan_untrusted_text(raw_text)
                 normalized = unicodedata.normalize("NFKC", raw_text).strip()
                 if len(normalized) > MAX_URL_EXTRACTED_CHARS:
                     raise UrlFetchError(
                         "Fetched page is too long to verify completely "
                         f"(max {MAX_URL_EXTRACTED_CHARS:,} characters)."
                     )
-                scan = scan_untrusted_text(normalized)
                 return FetchedUrlSource(
                     final_url=current,
                     content_type=ctype,

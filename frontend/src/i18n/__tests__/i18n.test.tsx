@@ -57,7 +57,7 @@ describe("Milestone 1 multilingual i18n foundation", () => {
       </div>,
     );
 
-    const select = screen.getByLabelText("Select interface language") as HTMLSelectElement;
+    const select = screen.getByLabelText("Language") as HTMLSelectElement;
     expect(screen.getByRole("option", { name: "English" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "తెలుగు" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "हिन्दी" })).toBeInTheDocument();
@@ -72,17 +72,17 @@ describe("Milestone 1 multilingual i18n foundation", () => {
 
     fireEvent.change(select, { target: { value: "hi" } });
     await waitFor(() => expect(document.documentElement.lang).toBe("hi"));
-    expect(screen.getByText("MOCK · निश्चित")).toBeInTheDocument();
+    expect(screen.getByText("MOCK · नियतात्मक")).toBeInTheDocument();
 
     fireEvent.change(select, { target: { value: "ta" } });
     await waitFor(() => expect(document.documentElement.lang).toBe("ta"));
-    expect(screen.getByText("MOCK · நிர்ணயிக்கப்பட்ட")).toBeInTheDocument();
+    expect(screen.getByText("MOCK · மாதிரி முறை")).toBeInTheDocument();
   });
 
   it("syncs language preference to backend when authenticated", async () => {
     mockAccessToken = "fake-session-token";
     render(<LanguageSelector />);
-    const select = screen.getByLabelText("Select interface language");
+    const select = screen.getByLabelText("Language");
     fireEvent.change(select, { target: { value: "hi" } });
     await waitFor(() => {
       expect(mockUpdateLanguage).toHaveBeenCalledWith("hi");

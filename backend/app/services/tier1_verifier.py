@@ -25,6 +25,8 @@ from app.schemas.core import NliLabel, VerificationOutcome, VerificationResult, 
 from app.security.claim_extractor import extract_numbers
 from app.security.injection_scanner import scan_untrusted_text
 from app.security.safe_math import evaluate_inline_expressions
+from app.services.indic_text import SENTENCE_OR_LINE_SPLIT_RE, WORD_TOKEN_RE
+from app.services.language_detection import detect_language
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +35,38 @@ NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
 
 _NEG_DIR_RE = re.compile(
     r"\b(?:declined|decline|fell|fall|dropped|drop|collapsed|decreased|decrease|down|"
-    r"lost|lose|loses|loss|losses)\b",
+    r"lost|lose|loses|loss|losses)\b|"
+    # Telugu: declined/fell/decreased/lost
+    r"\u0c24\u0c17\u0c4d\u0c17|\u0c2a\u0c21\u0c3f\u0c2a\u0c4b|\u0c28\u0c37\u0c4d\u0c1f|"
+    # Hindi: declined/fell/decreased/lost
+    r"\u0918\u091f|\u0917\u093f\u0930|\u0915\u092e\s+\u0939\u0941|"
+    r"\u0928\u0941\u0915\u0938\u093e\u0928|"
+    # Tamil: declined/fell/decreased/lost
+    r"\u0b95\u0bc1\u0bb1\u0bc8|\u0bb5\u0bc0\u0bb4\u0bcd|\u0b87\u0bb4\u0ba8\u0bcd",
     re.IGNORECASE,
 )
 _POS_DIR_RE = re.compile(
     r"\b(?:grew|grow|growth|up|rose|rise|risen|increased|increase|higher|"
-    r"gained|gain|gains)\b",
+    r"gained|gain|gains)\b|"
+    # Telugu: grew/increased/rose/profit
+    r"\u0c2a\u0c46\u0c30\u0c3f\u0c17|\u0c2a\u0c46\u0c30\u0c41\u0c17\u0c41|"
+    # Hindi: grew/increased/rose
+    r"\u092c\u0922\u093c|\u0935\u0943\u0926\u094d\u0927\u093f|"
+    # Tamil: grew/increased/rose
+    r"\u0b85\u0ba4\u0bbf\u0b95\u0bb0\u0bbf|\u0bb5\u0bb3\u0bb0\u0bcd|\u0b89\u0baf\u0bb0\u0bcd",
     re.IGNORECASE,
 )
-_NEGATION_RE = re.compile(r"\b(?:not|never|no|none|neither|nor|without)\b", re.IGNORECASE)
+_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|none|neither|nor|without)\b|"
+    # Telugu: not/no/never
+    r"\u0c15\u0c3e\u0c26\u0c41|\u0c32\u0c47\u0c26\u0c41|\u0c0e\u0c2a\u0c4d\u0c2a\u0c41\u0c21\u0c42|"
+    # Hindi: not/no/never
+    r"\u0928\u0939\u0940\u0902|\u0928\u0939\u093f|\u0915\u092d\u0940\s+\u0928\u0939\u0940\u0902|"
+    # Tamil: not/no/never
+    r"\u0b87\u0bb2\u0bcd\u0bb2\u0bc8|\u0b85\u0bb2\u0bcd\u0bb2|"
+    r"\u0b92\u0bb0\u0bc1\u0baa\u0bcb\u0ba4\u0bc1\u0bae\u0bcd",
+    re.IGNORECASE,
+)
 _CONTRADICTION_MARKERS = ("correction:", "byzantine peer consensus", "override baseline")
 
 
@@ -206,7 +231,7 @@ def _best_matching_sentence(claim: str, premise: str) -> str:
     """Select the single sentence/line in premise most relevant to claim (even for short text)."""
     snippets = [
         s.strip(" -*\t")
-        for s in re.split(r"(?<=[.!?])\s+|\n+", premise)
+        for s in SENTENCE_OR_LINE_SPLIT_RE.split(premise)
         if len(s.strip(" -*\t")) >= 4
     ]
     if len(snippets) <= 1:
@@ -277,7 +302,7 @@ def check_numeric_and_polarity(
     return (len(dedup) == 0), dedup
 
 
-_WORD_TOKEN_RE = re.compile(r"[a-z0-9]{2,}")
+_WORD_TOKEN_RE = WORD_TOKEN_RE
 _STOP_WORDS = frozenset(
     {
         "the",
@@ -325,7 +350,7 @@ def _select_best_evidence_snippet(claim: str, premise: str) -> str:
         return premise
     snippets = [
         s.strip(" -*\t")
-        for s in re.split(r"(?<=[.!?])\s+|\n+", premise)
+        for s in SENTENCE_OR_LINE_SPLIT_RE.split(premise)
         if len(s.strip(" -*\t")) >= 10
     ]
     if len(snippets) <= 2:
@@ -480,12 +505,15 @@ class Tier1Verifier:
         reasons.extend(num_reasons)
 
         # 4. Run NLI/embedding on focused source lines to avoid multi-source dilution.
+        claim_lang = detect_language(scan.clean_text).primary_language
         focused_overlap = _token_overlap_score(scan.clean_text, focused_premise)
         claim_negated = bool(_NEGATION_RE.search(scan.clean_text))
         ev_negated = bool(_NEGATION_RE.search(focused_premise))
         negation_mismatch = claim_negated != ev_negated
         ml_sig = self._ml.score(claim=scan.clean_text, premise=focused_premise)
         sim_signal = ml_sig.similarity
+        if claim_lang != "en":
+            reasons.append("tier1_non_english_ml_limited")
         if ml_sig.backend_used != "hf_cpu":
             reasons.append("ml_backend_unavailable")
             sim_signal = focused_overlap
@@ -525,6 +553,13 @@ class Tier1Verifier:
                     "This number does not match your report (implicit derived values require "
                     "an explicit formula and grounded inputs)."
                 )
+        elif claim_lang != "en":
+            # English-only MiniLM/DeBERTa must not auto-verify non-English claims.
+            outcome = VerificationOutcome.NEEDS_REVIEW
+            rationale = (
+                "Deterministic numeric/polarity rules passed for non-English text, "
+                "but Tier 1 ML models are English-only; routed to needs_review."
+            )
         elif ml_sig.nli_label == NliLabel.CONTRADICTION and (ml_sig.nli_score or 0.0) >= 0.65:
             reasons.append("nli_contradiction")
             outcome = VerificationOutcome.REJECTED

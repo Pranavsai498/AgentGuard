@@ -19,6 +19,10 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const openRef = useRef(open);
+  onCloseRef.current = onClose;
+  openRef.current = open;
 
   useEffect(() => {
     if (!open) {
@@ -38,7 +42,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab" || !dialogRef.current) return;
@@ -48,7 +52,10 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!dialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -58,7 +65,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -71,17 +78,20 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
     try {
       if (mode === "signin") {
         await auth.signIn(email.trim(), password);
-        onClose();
+        if (openRef.current) onCloseRef.current();
       } else {
         const res = await auth.signUp(email.trim(), password);
+        if (!openRef.current) return;
         if (res.needsEmailConfirm) {
           setNotice("Account created. Check your email to confirm before signing in.");
         } else {
-          onClose();
+          onCloseRef.current();
         }
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Authentication failed.");
+      if (openRef.current) {
+        setError(err instanceof Error ? err.message : "Authentication failed.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -144,6 +154,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-border-subtle bg-obsidian p-1">
               <button
                 type="button"
+                aria-pressed={mode === "signin"}
                 onClick={() => {
                   setMode("signin");
                   setError(null);
@@ -159,6 +170,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
               </button>
               <button
                 type="button"
+                aria-pressed={mode === "signup"}
                 onClick={() => {
                   setMode("signup");
                   setError(null);

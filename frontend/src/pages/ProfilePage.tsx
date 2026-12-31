@@ -22,6 +22,7 @@ export function ProfilePage() {
   );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [langSync, setLangSync] = useState<"idle" | "saving" | "synced" | "error">("idle");
 
   const load = useCallback(async () => {
     if (!auth.accessToken || !orgId || !quotaKey || !telemetryKey) return;
@@ -125,8 +126,12 @@ export function ProfilePage() {
             <div className="ag-panel flex flex-col justify-between gap-2 rounded-lg p-3.5">
               <dt className="ag-metric-label">{t("profile.languageTitle")}</dt>
               <dd className="flex flex-wrap items-center justify-between gap-2">
-                <LanguageSelector compact />
-                <span className="text-[11px] text-text-muted">{t("profile.languageSaved")}</span>
+                <LanguageSelector compact onSyncStateChange={setLangSync} />
+                {langSync === "synced" ? (
+                  <span className="text-[11px] text-success">{t("profile.languageSaved")}</span>
+                ) : langSync === "error" ? (
+                  <span className="text-[11px] text-warning">{t("header.languageSaveError")}</span>
+                ) : null}
               </dd>
             </div>
             <div className="ag-panel rounded-lg p-3.5">

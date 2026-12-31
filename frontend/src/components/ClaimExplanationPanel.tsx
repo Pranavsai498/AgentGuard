@@ -7,7 +7,7 @@ import {
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ApiClientError,
@@ -34,11 +34,11 @@ export function ClaimExplanationPanel({
   claimId,
 }: ClaimExplanationPanelProps) {
   const { t, i18n } = useTranslation();
+  const uiLang = normalizeLanguageCode(i18n.resolvedLanguage ?? i18n.language);
   const [openExplain, setOpenExplain] = useState(false);
   const [openReport, setOpenReport] = useState(false);
-  const [language, setLanguage] = useState<SupportedLanguageCode>(() =>
-    normalizeLanguageCode(i18n.resolvedLanguage ?? i18n.language),
-  );
+  const [language, setLanguage] = useState<SupportedLanguageCode>(uiLang);
+  const [manualLangOverride, setManualLangOverride] = useState(false);
   const [mode, setMode] = useState<ExplanationMode>("simple");
 
   const [explanation, setExplanation] = useState<LocalizedExplanationResponse | null>(null);
@@ -48,52 +48,111 @@ export function ClaimExplanationPanel({
   const [errorExplain, setErrorExplain] = useState<string | null>(null);
   const [errorReport, setErrorReport] = useState<string | null>(null);
 
+  const explainReqIdRef = useRef(0);
+  const reportReqIdRef = useRef(0);
+  const explainAbortRef = useRef<AbortController | null>(null);
+  const reportAbortRef = useRef<AbortController | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  // Sync local language with global UI language unless user explicitly chose an override.
+  useEffect(() => {
+    if (!manualLangOverride) {
+      setLanguage(uiLang);
+    }
+  }, [uiLang, manualLangOverride]);
+
+  // Reset cached state if claim or org changes.
+  useEffect(() => {
+    setExplanation(null);
+    setReport(null);
+    setErrorExplain(null);
+    setErrorReport(null);
+  }, [claimId, orgId]);
+
   const loadExplanation = useCallback(
     async (lang: SupportedLanguageCode, detailMode: ExplanationMode, force = false) => {
+      explainAbortRef.current?.abort();
+      const controller = new AbortController();
+      explainAbortRef.current = controller;
+      const reqId = ++explainReqIdRef.current;
+
       setLoadingExplain(true);
       setErrorExplain(null);
       try {
-        const res = await explainClaimMultilingual(accessToken, orgId, claimId, {
-          language: lang,
-          mode: detailMode,
-          force_refresh: force,
-        });
+        const res = await explainClaimMultilingual(
+          accessToken,
+          orgId,
+          claimId,
+          { language: lang, mode: detailMode, force_refresh: force },
+          controller.signal,
+        );
+        if (reqId !== explainReqIdRef.current) return;
         setExplanation(res);
       } catch (err: unknown) {
-        setErrorExplain(err instanceof ApiClientError ? err.message : t("explanations.error"));
+        if (reqId !== explainReqIdRef.current || controller.signal.aborted) return;
+        setErrorExplain(
+          err instanceof ApiClientError ? err.message : tRef.current("explanations.error"),
+        );
       } finally {
-        setLoadingExplain(false);
+        if (reqId === explainReqIdRef.current) {
+          setLoadingExplain(false);
+        }
       }
     },
-    [accessToken, orgId, claimId, t],
+    [accessToken, orgId, claimId],
   );
 
   const loadReport = useCallback(
     async (lang: SupportedLanguageCode, detailMode: ExplanationMode) => {
+      reportAbortRef.current?.abort();
+      const controller = new AbortController();
+      reportAbortRef.current = controller;
+      const reqId = ++reportReqIdRef.current;
+
       setLoadingReport(true);
       setErrorReport(null);
       try {
-        const res = await fetchAccessibleClaimReport(accessToken, orgId, claimId, lang, detailMode);
+        const res = await fetchAccessibleClaimReport(
+          accessToken,
+          orgId,
+          claimId,
+          lang,
+          detailMode,
+          controller.signal,
+        );
+        if (reqId !== reportReqIdRef.current) return;
         setReport(res);
       } catch (err: unknown) {
-        setErrorReport(err instanceof ApiClientError ? err.message : t("accessible.error"));
+        if (reqId !== reportReqIdRef.current || controller.signal.aborted) return;
+        setErrorReport(
+          err instanceof ApiClientError ? err.message : tRef.current("accessible.error"),
+        );
       } finally {
-        setLoadingReport(false);
+        if (reqId === reportReqIdRef.current) {
+          setLoadingReport(false);
+        }
       }
     },
-    [accessToken, orgId, claimId, t],
+    [accessToken, orgId, claimId],
   );
 
   useEffect(() => {
     if (openExplain) {
       void loadExplanation(language, mode, false);
     }
+    return () => {
+      explainAbortRef.current?.abort();
+    };
   }, [openExplain, language, mode, loadExplanation]);
 
   useEffect(() => {
     if (openReport) {
       void loadReport(language, mode);
     }
+    return () => {
+      reportAbortRef.current?.abort();
+    };
   }, [openReport, language, mode, loadReport]);
 
   return (
@@ -128,7 +187,10 @@ export function ClaimExplanationPanel({
             id={`expl-lang-${claimId}`}
             aria-label={t("explanations.languageLabel")}
             value={language}
-            onChange={(e) => setLanguage(normalizeLanguageCode(e.target.value))}
+            onChange={(e) => {
+              setManualLangOverride(true);
+              setLanguage(normalizeLanguageCode(e.target.value));
+            }}
             className="ag-input rounded-md px-2 py-1 text-[11px]"
           >
             {SUPPORTED_LANGUAGES.map((l) => (
@@ -194,9 +256,18 @@ export function ClaimExplanationPanel({
               <span>{t("explanations.loading")}</span>
             </div>
           ) : errorExplain ? (
-            <p role="alert" className="text-error">
-              {errorExplain}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p role="alert" className="text-error">
+                {errorExplain}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadExplanation(language, mode, false)}
+                className="ag-btn-secondary rounded-md px-2.5 py-1 text-[11px]"
+              >
+                {t("state.retry")}
+              </button>
+            </div>
           ) : explanation ? (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -228,7 +299,9 @@ export function ClaimExplanationPanel({
               </p>
               <p className="flex items-center gap-1.5 text-[10px] text-text-muted">
                 <ShieldCheck className="h-3 w-3 shrink-0 text-success" aria-hidden="true" />
-                <span>{t("explanations.sourcePreserved", { id: explanation.claim_id.slice(0, 8) })}</span>
+                <span>
+                  {t("explanations.sourcePreserved", { id: explanation.claim_id.slice(0, 8) })}
+                </span>
               </p>
             </div>
           ) : null}
@@ -249,9 +322,18 @@ export function ClaimExplanationPanel({
               <span>{t("accessible.loading")}</span>
             </div>
           ) : errorReport ? (
-            <p role="alert" className="mt-2 text-error">
-              {errorReport}
-            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <p role="alert" className="text-error">
+                {errorReport}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadReport(language, mode)}
+                className="ag-btn-secondary rounded-md px-2.5 py-1 text-[11px]"
+              >
+                {t("state.retry")}
+              </button>
+            </div>
           ) : report ? (
             <dl className="mt-2.5 grid gap-2 sm:grid-cols-2">
               <div className="rounded border border-border-subtle bg-obsidian p-2">
@@ -274,23 +356,47 @@ export function ClaimExplanationPanel({
               </div>
               <div className="rounded border border-border-subtle bg-obsidian p-2 sm:col-span-2">
                 <dt className="ag-metric-label">{t("accessible.originalClaim")}</dt>
-                <dd className="mt-0.5 whitespace-pre-wrap text-ivory" lang={report.original_language}>
+                <dd
+                  className="mt-0.5 whitespace-pre-wrap text-ivory"
+                  lang={report.original_language || undefined}
+                >
                   {report.original_claim}
                 </dd>
               </div>
               <div className="rounded border border-border-subtle bg-obsidian p-2 sm:col-span-2">
                 <dt className="ag-metric-label">{t("accessible.explanation")}</dt>
-                <dd className="mt-0.5 whitespace-pre-wrap text-ivory" lang={report.explanation.language}>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-primary px-2 py-0.5 text-[10px] font-semibold text-ivory">
+                    <BookOpen className="h-3 w-3 text-gold" aria-hidden="true" />
+                    {report.explanation.ai_translated
+                      ? t("explanations.aiTranslated")
+                      : t("explanations.ruleFallback")}
+                  </span>
+                  {report.explanation.translation_uncertain ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-warning/45 bg-warning/10 px-2 py-0.5 text-[10px] font-semibold text-warning">
+                      <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                      {t("explanations.uncertain")}
+                    </span>
+                  ) : null}
+                </div>
+                <dd
+                  className="mt-1 whitespace-pre-wrap text-ivory"
+                  lang={report.explanation.language}
+                >
                   {report.explanation.text}
                 </dd>
               </div>
               <div className="rounded border border-border-subtle bg-obsidian p-2">
                 <dt className="ag-metric-label">{t("accessible.humanReviewStatus")}</dt>
-                <dd className="mt-0.5 text-text-secondary">{report.human_review_status}</dd>
+                <dd className="mt-0.5 text-text-secondary">
+                  {report.human_review_status.replaceAll("_", " ")}
+                </dd>
               </div>
               <div className="rounded border border-border-subtle bg-obsidian p-2">
                 <dt className="ag-metric-label">{t("accessible.recoveryStatus")}</dt>
-                <dd className="mt-0.5 text-text-secondary">{report.recovery_status}</dd>
+                <dd className="mt-0.5 text-text-secondary">
+                  {report.recovery_status.replaceAll("_", " ")}
+                </dd>
               </div>
               <div className="rounded border border-border-subtle bg-obsidian p-2 sm:col-span-2">
                 <dt className="ag-metric-label">{t("accessible.flaggedReasons")}</dt>

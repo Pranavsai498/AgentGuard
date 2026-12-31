@@ -33,10 +33,11 @@ export function VoiceErrorReportPanel({
   showHistory = true,
 }: VoiceErrorReportPanelProps) {
   const { t, i18n } = useTranslation();
-  const [speechLang, setSpeechLang] = useState<SupportedLanguageCode>(() =>
-    normalizeLanguageCode(i18n.resolvedLanguage ?? i18n.language),
-  );
+  const uiLang = normalizeLanguageCode(i18n.resolvedLanguage ?? i18n.language);
+  const [speechLang, setSpeechLang] = useState<SupportedLanguageCode>(uiLang);
+  const [manualLangOverride, setManualLangOverride] = useState(false);
   const [transcript, setTranscript] = useState("");
+  const [interimText, setInterimText] = useState("");
   const [inputMethod, setInputMethod] = useState<"voice" | "text">("text");
   const [capturedByVoice, setCapturedByVoice] = useState(false);
   const [editedAfterVoice, setEditedAfterVoice] = useState(false);
@@ -44,20 +45,55 @@ export function VoiceErrorReportPanel({
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reports, setReports] = useState<VoiceReportResponse[]>([]);
+
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+  const baseTranscriptRef = useRef("");
+  const voiceBaselineRef = useRef("");
+  const historyReqIdRef = useRef(0);
   const sttSupported = isSttSupported();
+
+  // Keep speech recognition language aligned with global UI language unless overridden.
+  useEffect(() => {
+    if (!manualLangOverride) {
+      setSpeechLang(uiLang);
+    }
+  }, [uiLang, manualLangOverride]);
+
+  const stopActiveRecognition = useCallback((abort = false) => {
+    const active = recognitionRef.current;
+    if (!active) return;
+    recognitionRef.current = null;
+    active.onresult = null;
+    active.onerror = null;
+    active.onend = null;
+    try {
+      if (abort && typeof active.abort === "function") {
+        active.abort();
+      } else {
+        active.stop();
+      }
+    } catch {
+      // Ignore already-stopped recognition errors.
+    }
+  }, []);
 
   const loadReports = useCallback(async () => {
     if (!showHistory) return;
+    const reqId = ++historyReqIdRef.current;
+    setHistoryError(null);
     try {
-      setReports(await listVoiceErrorReports(accessToken, orgId));
-    } catch {
-      // History list is supplementary; keep reporting form usable.
+      const items = await listVoiceErrorReports(accessToken, orgId);
+      if (reqId !== historyReqIdRef.current) return;
+      setReports(items);
+    } catch (err: unknown) {
+      if (reqId !== historyReqIdRef.current) return;
+      setHistoryError(err instanceof ApiClientError ? err.message : t("voice.submitError"));
     }
-  }, [accessToken, orgId, showHistory]);
+  }, [accessToken, orgId, showHistory, t]);
 
   useEffect(() => {
     void loadReports();
@@ -65,16 +101,17 @@ export function VoiceErrorReportPanel({
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      stopActiveRecognition(true);
     };
-  }, []);
+  }, [stopActiveRecognition]);
 
   const handleToggleMic = () => {
     setMicError(null);
     setSuccessMsg(null);
     if (recording) {
-      recognitionRef.current?.stop();
+      stopActiveRecognition(false);
       setRecording(false);
+      setInterimText("");
       return;
     }
     const Ctor = getSpeechRecognitionCtor();
@@ -82,47 +119,77 @@ export function VoiceErrorReportPanel({
       setMicError(t("voice.micUnavailable"));
       return;
     }
+    stopActiveRecognition(true);
+    baseTranscriptRef.current = transcript.trim();
     try {
       const recognition = new Ctor();
       recognition.lang = speechLocaleFor(speechLang);
       recognition.continuous = false;
       recognition.interimResults = true;
+      const finalChunks: string[] = [];
+
       recognition.onresult = (event) => {
-        const parts: string[] = [];
-        for (let i = 0; i < event.results.length; i += 1) {
-          const item = event.results[i]?.[0]?.transcript;
-          if (item) parts.push(item);
+        if (recognitionRef.current !== recognition) return;
+        const startIdx = typeof event.resultIndex === "number" ? event.resultIndex : 0;
+        let interim = "";
+        for (let i = startIdx; i < event.results.length; i += 1) {
+          const entry = event.results[i];
+          const text = entry?.[0]?.transcript?.trim();
+          if (!text) continue;
+          if (entry.isFinal === false) {
+            interim = interim ? `${interim} ${text}` : text;
+          } else {
+            finalChunks[i] = text;
+          }
         }
-        const combined = parts.join(" ").trim();
-        if (combined) {
-          setTranscript(combined);
+        setInterimText(interim);
+        const finalsJoined = finalChunks.filter(Boolean).join(" ").trim();
+        if (finalsJoined) {
+          const merged = [baseTranscriptRef.current, finalsJoined].filter(Boolean).join(" ");
+          setTranscript(merged);
+          voiceBaselineRef.current = merged;
           setInputMethod("voice");
           setCapturedByVoice(true);
+          setEditedAfterVoice(false);
           setConfirmed(false);
         }
       };
+
       recognition.onerror = (event) => {
+        if (recognitionRef.current !== recognition) return;
+        recognitionRef.current = null;
         setRecording(false);
+        setInterimText("");
         if (event.error === "not-allowed" || event.error === "service-not-allowed") {
           setMicError(t("voice.micDenied"));
         } else {
           setMicError(t("voice.micError", { reason: event.error }));
         }
       };
+
       recognition.onend = () => {
+        if (recognitionRef.current !== recognition) return;
+        recognitionRef.current = null;
         setRecording(false);
+        setInterimText("");
       };
+
       recognitionRef.current = recognition;
       setRecording(true);
       recognition.start();
     } catch {
+      recognitionRef.current = null;
       setRecording(false);
+      setInterimText("");
       setMicError(t("voice.micUnavailable"));
     }
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    stopActiveRecognition(true);
+    setRecording(false);
+    setInterimText("");
     setSubmitError(null);
     setSuccessMsg(null);
     if (transcript.trim().length < 3) {
@@ -146,6 +213,8 @@ export function VoiceErrorReportPanel({
       });
       setReports((prev) => [created, ...prev]);
       setTranscript("");
+      voiceBaselineRef.current = "";
+      baseTranscriptRef.current = "";
       setConfirmed(false);
       setCapturedByVoice(false);
       setEditedAfterVoice(false);
@@ -174,7 +243,10 @@ export function VoiceErrorReportPanel({
             id="voice-report-lang"
             aria-label={t("voice.langHintLabel")}
             value={speechLang}
-            onChange={(e) => setSpeechLang(normalizeLanguageCode(e.target.value))}
+            onChange={(e) => {
+              setManualLangOverride(true);
+              setSpeechLang(normalizeLanguageCode(e.target.value));
+            }}
             className="ag-input rounded-lg px-2.5 py-1.5 text-xs"
           >
             {SUPPORTED_LANGUAGES.map((l) => (
@@ -216,6 +288,17 @@ export function VoiceErrorReportPanel({
         </div>
         <p className="text-[11px] text-text-muted">{t("voice.browserSupportNote")}</p>
 
+        {interimText ? (
+          <p
+            role="status"
+            aria-live="polite"
+            lang={speechLang}
+            className="rounded-md border border-border-subtle bg-obsidian-secondary px-3 py-1.5 text-xs italic text-text-secondary"
+          >
+            {interimText}
+          </p>
+        ) : null}
+
         {!sttSupported ? (
           <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-ivory">
             {t("voice.micUnavailable")}
@@ -240,13 +323,21 @@ export function VoiceErrorReportPanel({
           </label>
           <textarea
             id="voice-report-transcript"
+            lang={speechLang}
             rows={3}
             maxLength={4000}
             value={transcript}
             onChange={(e) => {
-              setTranscript(e.target.value);
-              if (capturedByVoice) {
-                setEditedAfterVoice(true);
+              const nextVal = e.target.value;
+              setTranscript(nextVal);
+              setSuccessMsg(null);
+              if (!nextVal.trim()) {
+                setInputMethod("text");
+                setCapturedByVoice(false);
+                setEditedAfterVoice(false);
+                voiceBaselineRef.current = "";
+              } else if (capturedByVoice) {
+                setEditedAfterVoice(nextVal.trim() !== voiceBaselineRef.current.trim());
               }
             }}
             placeholder={t("voice.transcriptPlaceholder")}
@@ -292,7 +383,11 @@ export function VoiceErrorReportPanel({
       {showHistory ? (
         <div className="space-y-2 border-t border-border-subtle pt-4">
           <h3 className="ag-metric-label">{t("voice.recentHeading")}</h3>
-          {reports.length === 0 ? (
+          {historyError ? (
+            <p role="alert" className="text-xs text-error">
+              {historyError}
+            </p>
+          ) : reports.length === 0 ? (
             <p className="text-xs text-text-muted">{t("voice.emptyReports")}</p>
           ) : (
             <ul className="space-y-2.5">
@@ -327,7 +422,7 @@ export function VoiceErrorReportPanel({
                       {t("voice.originalTranscript")}
                     </div>
                     <p
-                      lang={r.detected_language}
+                      lang={r.detected_language || undefined}
                       className="mt-0.5 whitespace-pre-wrap text-ivory"
                     >
                       {r.original_transcript}
@@ -338,7 +433,9 @@ export function VoiceErrorReportPanel({
                       <div className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">
                         {t("voice.englishSummary")}
                       </div>
-                      <p className="mt-0.5 text-text-secondary">{r.translated_summary}</p>
+                      <p lang="en" className="mt-0.5 text-text-secondary">
+                        {r.translated_summary}
+                      </p>
                     </div>
                   ) : null}
                 </li>

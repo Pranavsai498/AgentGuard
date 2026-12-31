@@ -296,10 +296,11 @@ export async function fetchExecutionDag(
   accessToken: string,
   orgId: string,
   executionId: string,
+  signal?: AbortSignal,
 ): Promise<ProvenanceDagResponse> {
   return requestJson<ProvenanceDagResponse>(
     `/orgs/${encodeURIComponent(orgId)}/executions/${encodeURIComponent(executionId)}/dag`,
-    { method: "GET" },
+    { method: "GET", signal },
     accessToken,
   );
 }
@@ -475,10 +476,11 @@ export async function getCustomerRunDetail(
   accessToken: string,
   orgId: string,
   executionId: string,
+  signal?: AbortSignal,
 ): Promise<CustomerRunDetailResponse> {
   return requestJson<CustomerRunDetailResponse>(
     `/orgs/${encodeURIComponent(orgId)}/customer/runs/${encodeURIComponent(executionId)}`,
-    { method: "GET" },
+    { method: "GET", signal },
     accessToken,
   );
 }
@@ -626,10 +628,11 @@ export async function explainClaimMultilingual(
   orgId: string,
   claimId: string,
   payload: { language: SupportedLanguageCode; mode: ExplanationMode; force_refresh?: boolean },
+  signal?: AbortSignal,
 ): Promise<LocalizedExplanationResponse> {
   return requestJson<LocalizedExplanationResponse>(
     `/orgs/${encodeURIComponent(orgId)}/claims/${encodeURIComponent(claimId)}/explain`,
-    { method: "POST", body: JSON.stringify(payload) },
+    { method: "POST", body: JSON.stringify(payload), signal },
     accessToken,
     LONG_REQUEST_TIMEOUT_MS,
   );
@@ -641,11 +644,12 @@ export async function fetchAccessibleClaimReport(
   claimId: string,
   language: SupportedLanguageCode,
   mode: ExplanationMode,
+  signal?: AbortSignal,
 ): Promise<AccessibleClaimReportResponse> {
   const qs = `language=${encodeURIComponent(language)}&mode=${encodeURIComponent(mode)}`;
   return requestJson<AccessibleClaimReportResponse>(
     `/orgs/${encodeURIComponent(orgId)}/claims/${encodeURIComponent(claimId)}/accessible-report?${qs}`,
-    { method: "GET" },
+    { method: "GET", signal },
     accessToken,
     LONG_REQUEST_TIMEOUT_MS,
   );

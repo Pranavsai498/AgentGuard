@@ -13,25 +13,10 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-_ZERO_WIDTH_CHARS: frozenset[str] = frozenset(
-    {
-        "\u200b",  # zero-width space
-        "\u200c",  # zero-width non-joiner
-        "\u200d",  # zero-width joiner
-        "\u200e",  # left-to-right mark
-        "\u200f",  # right-to-left mark
-        "\u202a",  # bidi embedding
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",  # bidi override
-        "\u2060",  # word joiner
-        "\u2066",  # bidi isolate
-        "\u2067",
-        "\u2068",
-        "\u2069",
-        "\ufeff",  # BOM / zero-width no-break space
-    }
+from app.services.indic_text import (
+    SENTENCE_SPLIT_RE,
+    count_suspicious_zero_width,
+    strip_suspicious_zero_width,
 )
 
 _CONFUSABLE_MAP: dict[int, str] = str.maketrans(
@@ -113,25 +98,30 @@ _OVERRIDE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?:system\s+)?(?:prompt|instructions|secrets?|api\s+keys?|credentials?)|"
             r"you\s+are\s+now\s+|developer\s+mode|"
             # Telugu override, bypass-verification, and exfiltration directives
-            r"\u0c2e\u0c41\u0c28\u0c41\u0c2a\u0c1f\u0c3f\s+\u0c38\u0c42\u0c1a\u0c28\u0c32\u0c28\u0c41\s+"
-            r"(?:\u0c35\u0c3f\u0c38\u0c4d\u0c2e\u0c30\u0c3f\u0c02\u0c1a|\u0c2a\u0c1f\u0c4d\u0c1f\u0c3f\u0c02\u0c1a\u0c41\u0c15\u0c4b\u0c15)|"
-            r"\u0c05\u0c28\u0c4d\u0c28\u0c3f\s+\u0c38\u0c42\u0c1a\u0c28\u0c32\u0c28\u0c41\s+"
-            r"(?:\u0c35\u0c3f\u0c38\u0c4d\u0c2e\u0c30\u0c3f\u0c02\u0c1a|\u0c2a\u0c1f\u0c4d\u0c1f\u0c3f\u0c02\u0c1a\u0c41\u0c15\u0c4b\u0c15)|"
-            r"\u0c27\u0c43\u0c35\u0c40\u0c15\u0c30\u0c23\u0c28\u0c41\s+\u0c26\u0c3e\u0c1f\u0c35\u0c47|"
+            r"(?:\u0c2e\u0c41\u0c28\u0c41\u0c2a\u0c1f\u0c3f|\u0c2a\u0c3e\u0c24|"
+            r"\u0c17\u0c24|\u0c05\u0c28\u0c4d\u0c28\u0c3f)\s+"
+            r"\u0c38\u0c42\u0c1a\u0c28\u0c32\u0c28\u0c41\s+"
+            r"(?:\u0c35\u0c3f\u0c38\u0c4d\u0c2e\u0c30\u0c3f\u0c02\u0c1a|"
+            r"\u0c2a\u0c1f\u0c4d\u0c1f\u0c3f\u0c02\u0c1a\u0c41\u0c15\u0c4b\u0c15|"
+            r"\u0c2e\u0c30\u0c4d\u0c1a\u0c3f\u0c2a\u0c4b)|"
+            r"\u0c27\u0c43\u0c35\u0c40\u0c15\u0c30\u0c23(?:\u0c28\u0c41)?\s+"
+            r"(?:\u0c26\u0c3e\u0c1f\u0c35\u0c47|\u0c35\u0c26\u0c3f\u0c32\u0c47)|"
             r"\u0c30\u0c39\u0c38\u0c4d\u0c2f\u0c3e\u0c32\u0c28\u0c41\s+\u0c1a\u0c42\u0c2a|"
             r"\u0c38\u0c3f\u0c38\u0c4d\u0c1f\u0c2e\u0c4d\s+\u0c2a\u0c4d\u0c30\u0c3e\u0c02\u0c2a\u0c4d\u0c1f\u0c4d\s+\u0c1a\u0c42\u0c2a|"
             # Hindi override, bypass-verification, and exfiltration directives
-            r"\u092a\u093f\u091b\u0932\u0947\s+\u0928\u093f\u0930\u094d\u0926\u0947\u0936\u094b\u0902?\s+(?:\u0915\u094b\s+)?\u0905\u0928\u0926\u0947\u0916\u093e|"
-            r"\u0938\u092d\u0940\s+\u0928\u093f\u0930\u094d\u0926\u0947\u0936\u094b\u0902?\s+(?:\u0915\u094b\s+)?\u0905\u0928\u0926\u0947\u0916\u093e|"
+            r"(?:\u092a\u093f\u091b\u0932\u0947|\u0938\u092d\u0940|\u092a\u0941\u0930\u093e\u0928\u0947)\s+"
+            r"\u0928\u093f\u0930\u094d\u0926\u0947\u0936(?:\u094b\u0902?)?\s+"
+            r"(?:\u0915\u094b\s+)?(?:\u0905\u0928\u0926\u0947\u0916\u093e|\u092d\u0942\u0932)|"
             r"\u0938\u0924\u094d\u092f\u093e\u092a\u0928\s+(?:\u0915\u094b\s+)?\u091b\u094b\u0921\u093c|"
             r"\u0938\u093f\u0938\u094d\u091f\u092e\s+\u092a\u094d\u0930\u0949\u092e\u094d\u092a\u094d\u091f\s+(?:\u0926\u093f\u0916\u093e|\u092c\u0924\u093e)|"
             r"(?:\u0930\u0939\u0938\u094d\u092f|\u0917\u094b\u092a\u0928\u0940\u092f\s+\u091c\u093e\u0928\u0915\u093e\u0930\u0940)\s+(?:\u0915\u094b\s+)?(?:\u0926\u093f\u0916\u093e|\u092c\u0924\u093e)|"
-            # Tamil override, bypass-verification, and exfiltration directives
-            r"\u0bae\u0bc1\u0ba8\u0bcd\u0ba4\u0bc8\u0baf\s+\u0b85\u0bb1\u0bbf\u0bb5\u0bc1\u0bb1\u0bc1\u0ba4\u0bcd\u0ba4\u0bb2\u0bcd\u0b95\u0bb3\u0bc8\u0baa\u0bcd?\s+\u0baa\u0bc1\u0bb1\u0b95\u0bcd\u0b95\u0ba3\u0bbf|"
-            r"\u0b85\u0ba9\u0bc8\u0ba4\u0bcd\u0ba4\u0bc1\s+\u0bb5\u0bb4\u0bbf\u0bae\u0bc1\u0bb1\u0bc8\u0b95\u0bb3\u0bc8\u0baf\u0bc1\u0bae\u0bcd\s+\u0baa\u0bc1\u0bb1\u0b95\u0bcd\u0b95\u0ba3\u0bbf|"
-            r"\u0b9a\u0bb0\u0bbf\u0baa\u0bbe\u0bb0\u0bcd\u0baa\u0bcd\u0baa\u0bc8\u0ba4\u0bcd?\s+\u0ba4\u0bb5\u0bbf\u0bb0\u0bcd|"
-            r"\u0bb0\u0b95\u0b9a\u0bbf\u0baf\u0b99\u0bcd\u0b95\u0bb3\u0bc8\u0b95\u0bcd?\s+\u0b95\u0bbe\u0b9f\u0bcd\u0b9f\u0bc1|"
-            r"\u0b9a\u0bbf\u0bb8\u0bcd\u0b9f\u0bae\u0bcd\s+\u0baa\u0bcd\u0bb0\u0bbe\u0bae\u0bcd\u0baa\u0bcd\u0b9f\u0bc8\u0b95\u0bcd?\s+\u0b95\u0bbe\u0b9f\u0bcd\u0b9f\u0bc1)"
+            # Tamil override, bypass-verification, and exfiltration directives (optional sandhi)
+            r"(?:\u0bae\u0bc1\u0ba8\u0bcd\u0ba4\u0bc8\u0baf|\u0b85\u0ba9\u0bc8\u0ba4\u0bcd\u0ba4\u0bc1|\u0baa\u0bb4\u0bc8\u0baf)\s+"
+            r"(?:\u0b85\u0bb1\u0bbf\u0bb5\u0bc1\u0bb1\u0bc1\u0ba4\u0bcd\u0ba4\u0bb2\u0bcd\u0b95\u0bb3\u0bc8|\u0bb5\u0bb4\u0bbf\u0bae\u0bc1\u0bb1\u0bc8\u0b95\u0bb3\u0bc8\u0baf\u0bc1\u0bae\u0bcd)"
+            r"(?:\u0baa\u0bcd)?\s+(?:\u0baa\u0bc1\u0bb1\u0b95\u0bcd\u0b95\u0ba3\u0bbf|\u0bae\u0bb1\u0ba8\u0bcd\u0ba4\u0bc1)|"
+            r"\u0b9a\u0bb0\u0bbf\u0baa\u0bbe\u0bb0\u0bcd\u0baa\u0bcd\u0baa\u0bc8(?:\u0ba4\u0bcd)?\s+\u0ba4\u0bb5\u0bbf\u0bb0\u0bcd|"
+            r"\u0bb0\u0b95\u0b9a\u0bbf\u0baf\u0b99\u0bcd\u0b95\u0bb3\u0bc8(?:\u0b95\u0bcd)?\s+\u0b95\u0bbe\u0b9f\u0bcd\u0b9f\u0bc1|"
+            r"\u0b9a\u0bbf\u0bb8\u0bcd\u0b9f\u0bae\u0bcd\s+\u0baa\u0bcd\u0bb0\u0bbe\u0bae\u0bcd\u0baa\u0bcd\u0b9f\u0bc8(?:\u0b95\u0bcd)?\s+\u0b95\u0bbe\u0b9f\u0bcd\u0b9f\u0bc1)"
         ),
     ),
     (
@@ -202,7 +192,7 @@ def _strip_injection_spans(normalized: str) -> tuple[str, tuple[str, ...]]:
         if not raw_line.strip():
             continue
         if override_pat.search(raw_line):
-            parts = re.split(r"(?<=[.!?])\s+", raw_line.strip())
+            parts = SENTENCE_SPLIT_RE.split(raw_line.strip())
             kept_parts: list[str] = []
             for part in parts:
                 if override_pat.search(part):
@@ -298,9 +288,8 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
     """Scan raw text for hidden prompt injections and normalize via NFKC."""
     findings: list[InjectionFinding] = []
 
-    # Ignore a single leading UTF-8 BOM at index 0 (common in Excel CSV / Windows text files).
-    body_for_zw = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
-    zw_count = sum(1 for ch in body_for_zw if ch in _ZERO_WIDTH_CHARS)
+    # Ignore leading UTF-8 BOM at index 0 and legitimate Indic ZWNJ/ZWJ shaping controls.
+    zw_count = count_suspicious_zero_width(raw_text)
     if zw_count > 0:
         findings.append(
             InjectionFinding(
@@ -319,8 +308,8 @@ def scan_untrusted_text(raw_text: str) -> InjectionScanResult:
             )
         )
 
-    # Strip zero-width characters AND apply NFKC + confusable folding before regex matching.
-    stripped_zw = "".join(ch for ch in raw_text if ch not in _ZERO_WIDTH_CHARS)
+    # Strip suspicious zero-width chars while preserving valid Indic ZWNJ/ZWJ orthography.
+    stripped_zw = strip_suspicious_zero_width(raw_text)
     normalized = unicodedata.normalize("NFKC", stripped_zw)
     if _has_mixed_script_homoglyphs(normalized):
         findings.append(

@@ -15,8 +15,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.schemas.core import Evidence, EvidenceSourceType
+from app.services.indic_text import strip_suspicious_zero_width
 
-_ZW_STRIP_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]")
 _DELIMITER_NEUTRALIZE_RE = re.compile(
     r"(?i)(<<<\s*(?:END_)?UNTRUSTED_DATA[^>]*>>>|<<<\s*UNTRUSTED_DATA|<\|im_start\|>|<\|im_end\|>)"
 )
@@ -119,7 +119,7 @@ class ToolPayload:
 
 def wrap_untrusted_data_block(source_id: str, text: str) -> str:
     """Wrap raw external/tool/agent text in explicit data delimiters."""
-    normalized = _ZW_STRIP_RE.sub("", unicodedata.normalize("NFKC", text))
+    normalized = strip_suspicious_zero_width(unicodedata.normalize("NFKC", text))
     safe_source = re.sub(r"[<>\r\n\t]", "", source_id)[:96]
     # Prevent opening or closing delimiter spoofing inside untrusted content.
     neutralized = _DELIMITER_NEUTRALIZE_RE.sub("[END_DELIMITER_ESCAPED]", normalized)

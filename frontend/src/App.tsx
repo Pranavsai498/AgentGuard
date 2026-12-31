@@ -48,8 +48,11 @@ function AppShell() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const role = auth.selectedOrg?.role ?? null;
   const canAccessLab = role === "admin" || role === "analyst" || role === "viewer";
+  const canManageAuditLogs = role === "admin" || role === "analyst";
+  const isViewer = role === "viewer";
   const orgReady = !auth.loading;
   const blockLabView = !auth.accessToken || !canAccessLab;
+  const blockCustomerView = isViewer;
   const openAuth = () => setAuthModalOpen(true);
 
   if (!orgReady) {
@@ -71,18 +74,37 @@ function AppShell() {
             <Route
               path="/workspace"
               element={
-                <MyWorkspacePage
-                  onOpenAuth={openAuth}
-                  defaultMode={health.data?.mode ?? null}
-                  localOnlyMode={Boolean(health.data?.local_only_mode)}
-                />
+                blockCustomerView ? (
+                  <Navigate to="/" replace />
+                ) : (
+                  <MyWorkspacePage
+                    onOpenAuth={openAuth}
+                    defaultMode={health.data?.mode ?? null}
+                    localOnlyMode={Boolean(health.data?.local_only_mode)}
+                  />
+                )
               }
             />
-            <Route path="/my-runs" element={<MyRunsPage />} />
-            <Route path="/my-runs/:executionId" element={<CustomerRunDetailPage />} />
-            <Route path="/incidents" element={<IncidentReportsPage />} />
-            <Route path="/ask" element={<AskAgentGuardPage />} />
-            <Route path="/profile" element={<ProfilePage />} />
+            <Route
+              path="/my-runs"
+              element={blockCustomerView ? <Navigate to="/" replace /> : <MyRunsPage />}
+            />
+            <Route
+              path="/my-runs/:executionId"
+              element={blockCustomerView ? <Navigate to="/" replace /> : <CustomerRunDetailPage />}
+            />
+            <Route
+              path="/incidents"
+              element={blockCustomerView ? <Navigate to="/" replace /> : <IncidentReportsPage />}
+            />
+            <Route
+              path="/ask"
+              element={blockCustomerView ? <Navigate to="/" replace /> : <AskAgentGuardPage />}
+            />
+            <Route
+              path="/profile"
+              element={blockCustomerView ? <Navigate to="/" replace /> : <ProfilePage />}
+            />
             <Route path="/usage" element={<Navigate to="/profile" replace />} />
 
             <Route
@@ -112,8 +134,8 @@ function AppShell() {
             <Route
               path="/audit-logs"
               element={
-                blockLabView ? (
-                  <Navigate to="/workspace" replace />
+                !auth.accessToken || !canManageAuditLogs ? (
+                  <Navigate to={canAccessLab ? "/" : "/workspace"} replace />
                 ) : (
                   <AuditLogsPage onOpenAuth={openAuth} />
                 )

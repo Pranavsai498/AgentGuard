@@ -50,37 +50,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const recordedTokenRef = useRef<string | null>(null);
   const lastUserIdRef = useRef<string | null>(null);
   const profileReqIdRef = useRef(0);
+  const langReqIdRef = useRef(0);
+  const userPickedLangRef = useRef(false);
 
-  const loadProfile = useCallback(async (token: string, preserveOnTransientError = false) => {
-    const reqId = ++profileReqIdRef.current;
-    try {
-      const me = await fetchMe(token);
-      if (reqId !== profileReqIdRef.current) return;
-      setProfile(me);
-      setProfileError(null);
-      if (me.preferred_language) {
-        void setAppLanguage(normalizeLanguageCode(me.preferred_language));
-      }
-      setSelectedOrgId((prev) => {
-        if (prev && me.memberships.some((m) => m.org_id === prev)) {
-          return prev;
+  const loadProfile = useCallback(
+    async (token: string, preserveOnTransientError = false, hydrateLanguage = true) => {
+      const reqId = ++profileReqIdRef.current;
+      try {
+        const me = await fetchMe(token);
+        if (reqId !== profileReqIdRef.current) return;
+        setProfile(me);
+        setProfileError(null);
+        // Do not clobber a freshly chosen guest/local language or TOKEN_REFRESHED state.
+        if (hydrateLanguage && !userPickedLangRef.current && me.preferred_language) {
+          void setAppLanguage(normalizeLanguageCode(me.preferred_language));
         }
-        return me.memberships[0]?.org_id ?? null;
-      });
-    } catch (err: unknown) {
-      if (reqId !== profileReqIdRef.current) return;
-      const isAuthFailure =
-        err instanceof ApiClientError && (err.status === 401 || err.status === 403);
-      if (!preserveOnTransientError || isAuthFailure) {
-        setProfile(null);
+        setSelectedOrgId((prev) => {
+          if (prev && me.memberships.some((m) => m.org_id === prev)) {
+            return prev;
+          }
+          return me.memberships[0]?.org_id ?? null;
+        });
+      } catch (err: unknown) {
+        if (reqId !== profileReqIdRef.current) return;
+        const isAuthFailure =
+          err instanceof ApiClientError && (err.status === 401 || err.status === 403);
+        if (!preserveOnTransientError || isAuthFailure) {
+          setProfile(null);
+        }
+        setProfileError(
+          err instanceof ApiClientError
+            ? err.message
+            : "Unable to load authenticated profile from backend.",
+        );
       }
-      setProfileError(
-        err instanceof ApiClientError
-          ? err.message
-          : "Unable to load authenticated profile from backend.",
-      );
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!supabase) {
@@ -130,7 +136,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Non-fatal in UI; backend logs any auth/DB issue cleanly.
         });
       }
-      void loadProfile(nextSession.access_token, event === "TOKEN_REFRESHED");
+      void loadProfile(
+        nextSession.access_token,
+        event === "TOKEN_REFRESHED",
+        event !== "TOKEN_REFRESHED",
+      );
     });
 
     return () => {
@@ -176,6 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setProfileError(null);
       setSelectedOrgId(null);
       lastUserIdRef.current = null;
+      userPickedLangRef.current = false;
       clearSwrCache();
       recordedTokenRef.current = null;
     }
@@ -206,6 +217,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const me = await bootstrapCustomerWorkspace(session.access_token);
     setProfile(me);
     setProfileError(null);
+    if (!userPickedLangRef.current && me.preferred_language) {
+      void setAppLanguage(normalizeLanguageCode(me.preferred_language));
+    }
     if (me.memberships.length > 0) {
       setSelectedOrgId(me.memberships[0].org_id);
     }
@@ -214,8 +228,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updateLanguage = useCallback(
     async (code: SupportedLanguageCode) => {
       const normalized = normalizeLanguageCode(code);
+      userPickedLangRef.current = true;
       if (!session?.access_token) return;
+      const reqId = ++langReqIdRef.current;
       const res = await updateUserLanguage(session.access_token, normalized);
+      if (reqId !== langReqIdRef.current) return;
       setProfile((prev) =>
         prev ? { ...prev, preferred_language: res.preferred_language } : prev,
       );
