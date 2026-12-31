@@ -35,7 +35,8 @@
     "languageSaveError": "లోకల్‌గా సేవ్ చేయబడింది; మీ ఖాతాతో సింక్ చేయలేకపోయాము.",
     "openMenu": "నావిగేషన్ మెనూ తెరవండి",
     "closeMenu": "నావిగేషన్ మెనూ మూసివేయండి",
-    "primaryNav": "ప్రధాన నావిగేషన్"
+    "primaryNav": "ప్రధాన నావిగేషన్",
+    "skipToContent": "ప్రధాన విషయానికి వెళ్ళండి"
   },
   "navGroups": {
     "start": "ప్రారంభం",
@@ -229,7 +230,23 @@
     "methodVoice": "వాయిస్",
     "methodText": "టెక్స్ట్",
     "englishSummary": "ఇంగ్లీష్ సారాంశం",
-    "originalTranscript": "మూల ట్రాన్స్‌క్రిప్ట్"
+    "originalTranscript": "మూల ట్రాన్స్‌క్రిప్ట్",
+    "browserSupportNote": "English, తెలుగు, हिन्दी మరియు தமிழ் వాయిస్ గుర్తింపు సదుపాయం మరియు ఖచ్చితత్వం మీ బ్రౌజర్ మరియు పరికరంపై ఆధారపడి ఉంటాయి. టెక్స్ట్ ఇన్‌పుట్ ఎల్లప్పుడూ పనిచేస్తుంది.",
+    "openFromWorkspace": "AI లోపాన్ని నివేదించండి (వాయిస్ / టెక్స్ట్)",
+    "hideFromWorkspace": "లోపం నివేదిక ఫారం దాచు"
+  },
+  "runDetail": {
+    "backToPastRuns": "గత రన్‌లకు తిరిగి వెళ్ళండి",
+    "verifiedAnswer": "ధృవీకరించబడిన సమాధానం",
+    "yourRequest": "మీ అభ్యర్థన",
+    "copyAnswer": "సమాధానం కాపీ చేయండి",
+    "copied": "కాపీ చేయబడింది",
+    "howSolved": "మీ AI బృందం ఎలా పరిష్కరించింది ({{count}} దశలు)",
+    "factVerification": "క్లెయిమ్ వారీ ధృవీకరణ ({{count}})",
+    "sourcesChecked": "తనిఖీ చేసిన ఆధారాలు ({{count}})",
+    "humanApprovalNeeded": "మానవ ఆమోదం అవసరం ({{count}})",
+    "approve": "ఆమోదించండి",
+    "reject": "తిరస్కరించండి"
   },
   "dag": {
     "viewLabel": "DAG వీక్షణ మోడ్",

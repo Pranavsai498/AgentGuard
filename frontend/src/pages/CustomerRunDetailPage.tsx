@@ -317,7 +317,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           className="inline-flex items-center gap-1.5 text-xs font-medium text-gold-soft hover:underline"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          Back to Past Runs
+          {t("runDetail.backToPastRuns")}
         </Link>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <span className="rounded-full border border-border-subtle bg-obsidian-secondary px-2.5 py-0.5 font-mono text-text-secondary">
@@ -357,16 +357,21 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
               </p>
             </div>
           </div>
-          {canReview ? (
-            <button
-              type="button"
-              disabled={resuming}
-              onClick={() => void handleResumeRun()}
-              className="ag-btn-primary rounded-lg px-4 py-2 text-xs disabled:opacity-60"
-            >
-              {resuming ? "Resuming…" : "Resume from failed step"}
-            </button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <SpeakButton
+              text={`Run stopped at step ${typeof run.failed_at_step_order === "number" ? run.failed_at_step_order + 1 : "unknown"} and is not verified. ${run.error_message ?? "Completed steps were saved safely."}`}
+            />
+            {canReview ? (
+              <button
+                type="button"
+                disabled={resuming}
+                onClick={() => void handleResumeRun()}
+                className="ag-btn-primary rounded-lg px-4 py-2 text-xs disabled:opacity-60"
+              >
+                {resuming ? "Resuming…" : "Resume from failed step"}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -399,19 +404,28 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           ) : null}
         </div>
       ) : (
-        <div className="flex items-start gap-3 rounded-xl border border-warning/45 bg-warning/10 px-5 py-4">
-          <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
-          <div>
-            <p className="text-sm font-semibold text-ivory">
-              {pendingApprovalGroups.length > 0
-                ? `${pendingApprovalGroups.length} item(s) need your approval before treating this output as verified.`
-                : `${run.claims_flagged} of ${run.claims_total} claim(s) were rejected or remain unverified.`}
-            </p>
-            <p className="mt-0.5 text-xs text-text-secondary">
-              Review flagged items below — AgentGuard never marks uncertain claims as verified
-              automatically.
-            </p>
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-warning/45 bg-warning/10 px-5 py-4">
+          <div className="flex items-start gap-3">
+            <TriangleAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold text-ivory">
+                {pendingApprovalGroups.length > 0
+                  ? `${pendingApprovalGroups.length} item(s) need your approval before treating this output as verified.`
+                  : `${run.claims_flagged} of ${run.claims_total} claim(s) were rejected or remain unverified.`}
+              </p>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Review flagged items below — AgentGuard never marks uncertain claims as verified
+                automatically.
+              </p>
+            </div>
           </div>
+          <SpeakButton
+            text={
+              pendingApprovalGroups.length > 0
+                ? `Warning: ${pendingApprovalGroups.length} item needs your approval before treating this output as verified.`
+                : `Warning: ${run.claims_flagged} of ${run.claims_total} claims were rejected or remain unverified.`
+            }
+          />
         </div>
       )}
 
@@ -430,7 +444,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             <div className="flex items-center gap-2">
               <UserCheck className="h-4.5 w-4.5 text-warning" aria-hidden="true" />
               <h2 className="font-heading text-sm font-semibold text-ivory">
-                Human Approval Needed ({pendingApprovalGroups.length})
+                {t("runDetail.humanApprovalNeeded", { count: pendingApprovalGroups.length })}
               </h2>
             </div>
             <span className="text-[11px] text-text-muted">
@@ -477,7 +491,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         className="inline-flex items-center gap-1 rounded-lg border border-success/50 bg-success/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-success/25 disabled:opacity-60"
                       >
                         <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                        {busy ? "Saving…" : "Approve"}
+                        {busy ? "Saving…" : t("runDetail.approve")}
                       </button>
                       <button
                         type="button"
@@ -486,7 +500,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                         className="inline-flex items-center gap-1 rounded-lg border border-error/50 bg-error/15 px-3 py-1.5 text-xs font-semibold text-ivory transition hover:bg-error/25 disabled:opacity-60"
                       >
                         <X className="h-3.5 w-3.5 text-error" aria-hidden="true" />
-                        Reject
+                        {t("runDetail.reject")}
                       </button>
                     </div>
                   ) : null}
@@ -562,7 +576,9 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
 
       <section className="ag-glass rounded-xl p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-xl font-normal text-ivory">Verified Answer</h2>
+          <h2 className="font-display text-xl font-normal text-ivory">
+            {t("runDetail.verifiedAnswer")}
+          </h2>
           <div className="flex flex-wrap items-center gap-2">
             <SpeakButton text={run.answer_text} />
             <button
@@ -573,12 +589,12 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
               {copiedAnswer ? (
                 <>
                   <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                  Copied
+                  {t("runDetail.copied")}
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  Copy Answer
+                  {t("runDetail.copyAnswer")}
                 </>
               )}
             </button>
@@ -588,7 +604,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           {run.answer_text}
         </div>
         <div className="mt-4 border-t border-border-subtle pt-3.5">
-          <div className="ag-metric-label">Your Request</div>
+          <div className="ag-metric-label">{t("runDetail.yourRequest")}</div>
           <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-text-secondary">
             {run.task_text}
           </p>
@@ -697,12 +713,15 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
                 </p>
               </div>
             </div>
-            <Link
-              to="/incidents"
-              className="rounded-md font-semibold text-gold-soft hover:underline focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
-            >
-              View Issues &amp; Fixes →
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <SpeakButton text={run.incident.plain_summary} />
+              <Link
+                to="/incidents"
+                className="rounded-md font-semibold text-gold-soft hover:underline focus-visible:ring-2 focus-visible:ring-gold focus-visible:outline-none"
+              >
+                View Issues &amp; Fixes →
+              </Link>
+            </div>
           </div>
           <div className="mt-3 grid gap-3 md:grid-cols-2">
             <div className="rounded-lg border border-error/35 bg-obsidian p-3">
@@ -756,7 +775,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-gold" aria-hidden="true" />
             <h2 className="font-heading text-sm font-semibold text-ivory">
-              How Your AI Team Solved It ({run.steps.length} steps)
+              {t("runDetail.howSolved", { count: run.steps.length })}
             </h2>
           </div>
           <span className="text-[11px] text-text-muted">
@@ -833,7 +852,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
               <TriangleAlert className="h-4 w-4 text-warning" aria-hidden="true" />
             )}
             <h2 className="font-heading text-sm font-semibold text-ivory">
-              Fact-by-Fact Verification ({run.claims.length})
+              {t("runDetail.factVerification", { count: run.claims.length })}
             </h2>
           </div>
           <span className="text-[11px] text-text-muted">
@@ -1024,7 +1043,7 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-info" aria-hidden="true" />
               <h2 className="font-heading text-sm font-semibold text-ivory">
-                Sources Checked Against ({run.sources.length})
+                {t("runDetail.sourcesChecked", { count: run.sources.length })}
               </h2>
             </div>
             <span className="inline-flex items-center gap-1 text-xs text-gold-soft">

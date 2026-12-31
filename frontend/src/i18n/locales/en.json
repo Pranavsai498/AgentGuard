@@ -35,7 +35,8 @@
     "languageSaveError": "Saved locally; could not sync language preference to your account.",
     "openMenu": "Open navigation menu",
     "closeMenu": "Close navigation menu",
-    "primaryNav": "Primary navigation"
+    "primaryNav": "Primary navigation",
+    "skipToContent": "Skip to main content"
   },
   "navGroups": {
     "start": "Start",
@@ -229,7 +230,23 @@
     "methodVoice": "Voice",
     "methodText": "Text",
     "englishSummary": "English summary",
-    "originalTranscript": "Original transcript"
+    "originalTranscript": "Original transcript",
+    "browserSupportNote": "Speech recognition availability and accuracy for English, తెలుగు, हिन्दी, and தமிழ் depend on your browser and device OS. Text input always works.",
+    "openFromWorkspace": "Report an AI Error (Voice / Text)",
+    "hideFromWorkspace": "Hide error report form"
+  },
+  "runDetail": {
+    "backToPastRuns": "Back to Past Runs",
+    "verifiedAnswer": "Verified Answer",
+    "yourRequest": "Your Request",
+    "copyAnswer": "Copy Answer",
+    "copied": "Copied",
+    "howSolved": "How Your AI Team Solved It ({{count}} steps)",
+    "factVerification": "Fact-by-Fact Verification ({{count}})",
+    "sourcesChecked": "Sources Checked Against ({{count}})",
+    "humanApprovalNeeded": "Human Approval Needed ({{count}})",
+    "approve": "Approve",
+    "reject": "Reject"
   },
   "dag": {
     "viewLabel": "DAG view mode",

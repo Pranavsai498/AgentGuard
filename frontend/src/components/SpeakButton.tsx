@@ -25,6 +25,7 @@ export function SpeakButton({ text, language, className = "" }: SpeakButtonProps
 
   const [state, setState] = useState<"idle" | "speaking" | "paused">("idle");
   const [notice, setNotice] = useState<string | null>(null);
+  const [voiceFallbackNote, setVoiceFallbackNote] = useState<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -47,9 +48,12 @@ export function SpeakButton({ text, language, className = "" }: SpeakButtonProps
     const matchedVoice = findVoiceForLocale(locale);
     if (matchedVoice) {
       utterance.voice = matchedVoice;
+      setVoiceFallbackNote(null);
       setNotice(t("tts.speaking", { lang: langLabel }));
     } else {
-      setNotice(t("tts.voiceUnavailable", { lang: langLabel }));
+      const msg = t("tts.voiceUnavailable", { lang: langLabel });
+      setVoiceFallbackNote(msg);
+      setNotice(msg);
     }
     utterance.onend = () => {
       setState("idle");
@@ -130,10 +134,16 @@ export function SpeakButton({ text, language, className = "" }: SpeakButtonProps
       )}
       {!supported ? (
         <span className="text-[11px] text-warning">{t("tts.unsupported")}</span>
+      ) : voiceFallbackNote ? (
+        <span className="text-[11px] text-text-muted" role="status" aria-live="polite">
+          {voiceFallbackNote}
+        </span>
       ) : null}
-      <span className="sr-only" role="status" aria-live="polite">
-        {notice ?? ""}
-      </span>
+      {!voiceFallbackNote ? (
+        <span className="sr-only" role="status" aria-live="polite">
+          {notice ?? ""}
+        </span>
+      ) : null}
     </div>
   );
 }

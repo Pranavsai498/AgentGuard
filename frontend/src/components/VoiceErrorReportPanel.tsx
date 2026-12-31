@@ -214,6 +214,7 @@ export function VoiceErrorReportPanel({
             </span>
           ) : null}
         </div>
+        <p className="text-[11px] text-text-muted">{t("voice.browserSupportNote")}</p>
 
         {!sttSupported ? (
           <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-ivory">

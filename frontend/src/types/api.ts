@@ -570,6 +570,11 @@ export interface AccessibleEvidenceRef {
   uri: string | null;
   original_snippet: string;
   sha256: string;
+  source_location?: {
+    paragraph_number: number;
+    char_start: number;
+    char_end: number;
+  } | null;
 }
 
 export interface AccessibleDependencyItem {

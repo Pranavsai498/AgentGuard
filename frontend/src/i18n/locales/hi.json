@@ -35,7 +35,8 @@
     "languageSaveError": "लोकल में सहेजा गया; खाते से भाषा सिंक नहीं हो सकी।",
     "openMenu": "नेविगेशन मेनू खोलें",
     "closeMenu": "नेविगेशन मेनू बंद करें",
-    "primaryNav": "मुख्य नेविगेशन"
+    "primaryNav": "मुख्य नेविगेशन",
+    "skipToContent": "मुख्य सामग्री पर जाएँ"
   },
   "navGroups": {
     "start": "शुरू करें",
@@ -229,7 +230,23 @@
     "methodVoice": "वॉइस",
     "methodText": "टेक्स्ट",
     "englishSummary": "अंग्रेज़ी सारांश",
-    "originalTranscript": "मूल ट्रांसक्रिप्ट"
+    "originalTranscript": "मूल ट्रांसक्रिप्ट",
+    "browserSupportNote": "English, తెలుగు, हिन्दी और தமிழ் वॉइस पहचान की उपलब्धता और सटीकता आपके ब्राउज़र और डिवाइस पर निर्भर करती है। टेक्स्ट इनपुट हमेशा काम करता है।",
+    "openFromWorkspace": "AI त्रुटि रिपोर्ट करें (आवाज़ / टेक्स्ट)",
+    "hideFromWorkspace": "त्रुटि रिपोर्ट फ़ॉर्म छिपाएँ"
+  },
+  "runDetail": {
+    "backToPastRuns": "पिछले रन पर वापस जाएँ",
+    "verifiedAnswer": "सत्यापित उत्तर",
+    "yourRequest": "आपका अनुरोध",
+    "copyAnswer": "उत्तर कॉपी करें",
+    "copied": "कॉपी हो गया",
+    "howSolved": "आपकी AI टीम ने इसे कैसे हल किया ({{count}} चरण)",
+    "factVerification": "तथ्य-दर-तथ्य सत्यापन ({{count}})",
+    "sourcesChecked": "जाँचे गए स्रोत ({{count}})",
+    "humanApprovalNeeded": "मानव स्वीकृति आवश्यक ({{count}})",
+    "approve": "स्वीकार करें",
+    "reject": "अस्वीकार करें"
   },
   "dag": {
     "viewLabel": "DAG दृश्य मोड",

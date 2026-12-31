@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setAppLanguage } from "../../i18n";
 import { sanitizeTextForSpeech } from "../../lib/speech";
 import { ProvenanceDagPage } from "../../pages/ProvenanceDagPage";
+import { AuthModal } from "../AuthModal";
 import { ClaimExplanationPanel } from "../ClaimExplanationPanel";
+import { SidebarLayout } from "../SidebarLayout";
 import { SpeakButton } from "../SpeakButton";
 import { VoiceErrorReportPanel } from "../VoiceErrorReportPanel";
 
@@ -385,5 +388,54 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
     expect(tableQueries.getAllByText("rejected").length).toBeGreaterThanOrEqual(1);
     expect(tableQueries.getAllByText(/claim-ch/i).length).toBeGreaterThanOrEqual(1);
     expect(tableQueries.getAllByText(/claim-pa/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("shows honest visible fallback notice when requested TTS voice is missing", () => {
+    const speak = vi.fn();
+    class FakeUtterance {
+      text: string;
+      lang = "";
+      voice: SpeechSynthesisVoice | null = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(t: string) {
+        this.text = t;
+      }
+    }
+    vi.stubGlobal("SpeechSynthesisUtterance", FakeUtterance);
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      writable: true,
+      value: { speak, pause: vi.fn(), resume: vi.fn(), cancel: vi.fn(), getVoices: () => [] },
+    });
+
+    render(<SpeakButton text="ఆదాయం $4.2M." language="te" />);
+    fireEvent.click(screen.getByRole("button", { name: /Listen to this text/i }));
+    expect(
+      screen.getByText(/No తెలుగు voice is installed on this device/i),
+    ).toBeInTheDocument();
+  });
+
+  it("manages modal focus, Escape close, and skip-to-main-content landmark", () => {
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter>
+        <SidebarLayout
+          health={{ status: "ok", data: null, error: null, requestId: null, refresh: vi.fn() }}
+          onOpenAuth={vi.fn()}
+        >
+          <div>Main body</div>
+        </SidebarLayout>
+        <AuthModal open={true} onClose={onClose} />
+      </MemoryRouter>,
+    );
+
+    const skipLink = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skipLink).toHaveAttribute("href", "#main-content");
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveAttribute("aria-labelledby", "auth-modal-title");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

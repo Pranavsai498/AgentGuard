@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import select
@@ -21,6 +22,31 @@ from app.services.multilingual_explanation import (
     TargetLanguage,
     get_or_generate_explanation,
 )
+
+
+def _find_source_location(snippet: str, claim_statement: str) -> dict[str, int] | None:
+    """Locate paragraph index and character offsets inside snippet where claim facts appear."""
+    if not snippet:
+        return None
+    lower_snip = snippet.lower()
+    clean_claim = claim_statement.strip()
+    idx = lower_snip.find(clean_claim.lower()[:80]) if clean_claim else -1
+    match_len = min(len(clean_claim), 80) if idx >= 0 else 0
+    if idx < 0:
+        for num in re.findall(r"\$?\d+(?:,\d{3})*(?:\.\d+)?%?", clean_claim):
+            pos = snippet.find(num)
+            if pos >= 0:
+                idx = pos
+                match_len = len(num)
+                break
+    if idx < 0:
+        return None
+    paragraph_number = snippet[:idx].count("\n") + 1
+    return {
+        "paragraph_number": paragraph_number,
+        "char_start": idx,
+        "char_end": idx + match_len,
+    }
 
 
 def _derive_risk_level(status: str, reason_codes: list[str]) -> str:
@@ -81,6 +107,7 @@ def build_accessible_claim_report(
             "uri": e.uri,
             "original_snippet": e.snippet,
             "sha256": e.raw_payload_sha256,
+            "source_location": _find_source_location(e.snippet, claim.statement),
         }
         for e in ev_rows
     ]

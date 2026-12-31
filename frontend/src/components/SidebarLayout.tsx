@@ -1,5 +1,5 @@
 import { LogIn, LogOut, Menu, RefreshCw, Shield, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
@@ -18,6 +18,17 @@ interface SidebarLayoutProps {
 export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutProps) {
   const { t } = useTranslation();
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
   const auth = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -220,6 +231,12 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
 
   return (
     <div className="flex min-h-screen bg-obsidian text-ivory">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:border focus:border-gold focus:bg-obsidian-secondary focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-gold-soft"
+      >
+        {t("header.skipToContent")}
+      </a>
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-border-subtle bg-obsidian-secondary lg:flex">
         <div className="flex h-16 items-center gap-3 border-b border-border-subtle px-5">
@@ -241,7 +258,12 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
 
       {/* Mobile drawer */}
       {mobileOpen ? (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("header.primaryNav")}
+        >
           <div
             className="fixed inset-0 bg-black/75 transition-opacity"
             aria-hidden="true"
@@ -363,8 +385,10 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
         </header>
 
         <main
+          id="main-content"
+          tabIndex={-1}
           key={location.pathname}
-          className="animate-page-enter mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6 lg:p-8"
+          className="animate-page-enter mx-auto w-full max-w-7xl flex-1 p-4 focus:outline-none sm:p-6 lg:p-8"
         >
           {children}
         </main>

@@ -35,7 +35,8 @@
     "languageSaveError": "உள்ளூரில் சேமிக்கப்பட்டது; கணக்குடன் ஒத்திசைக்க முடியவில்லை.",
     "openMenu": "வழிசெலுத்தல் மெனுவைத் திற",
     "closeMenu": "வழிசெலுத்தல் மெனுவை மூடு",
-    "primaryNav": "முதன்மை வழிசெலுத்தல்"
+    "primaryNav": "முதன்மை வழிசெலுத்தல்",
+    "skipToContent": "முதன்மை உள்ளடக்கத்திற்குச் செல்"
   },
   "navGroups": {
     "start": "தொடக்கம்",
@@ -229,7 +230,23 @@
     "methodVoice": "குரல்",
     "methodText": "உரை",
     "englishSummary": "ஆங்கிலச் சுருக்கம்",
-    "originalTranscript": "மூல உரைப்பதிவு"
+    "originalTranscript": "மூல உரைப்பதிவு",
+    "browserSupportNote": "English, తెలుగు, हिन्दी மற்றும் தமிழ் குரல் அங்கீகார வசதியும் துல்லியமும் உங்கள் உலாவி மற்றும் சாதனத்தைப் பொறுத்தது. உரை உள்ளீடு எப்போதும் செயல்படும்.",
+    "openFromWorkspace": "AI பிழையைப் புகாரளி (குரல் / உரை)",
+    "hideFromWorkspace": "பிழை அறிக்கை படிவத்தை மறை"
+  },
+  "runDetail": {
+    "backToPastRuns": "கடந்த இயக்கங்களுக்குத் திரும்பு",
+    "verifiedAnswer": "சரிபார்க்கப்பட்ட பதில்",
+    "yourRequest": "உங்கள் கோரிக்கை",
+    "copyAnswer": "பதிலை நகலெடு",
+    "copied": "நகலெடுக்கப்பட்டது",
+    "howSolved": "உங்கள் AI குழு இதை எவ்வாறு தீர்த்தது ({{count}} படிகள்)",
+    "factVerification": "கூற்று வாரியான சரிபார்ப்பு ({{count}})",
+    "sourcesChecked": "சரிபார்க்கப்பட்ட ஆதாரங்கள் ({{count}})",
+    "humanApprovalNeeded": "மனித ஒப்புதல் தேவை ({{count}})",
+    "approve": "ஏற்கவும்",
+    "reject": "நிராகரிக்கவும்"
   },
   "dag": {
     "viewLabel": "DAG காட்சி முறை",

@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Lock, X } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "../contexts/AuthContext";
 
 interface AuthModalProps {
@@ -15,6 +15,10 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -22,8 +26,39 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
       setNotice(null);
       setPassword("");
       setMode("signin");
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+      return;
     }
-  }, [open]);
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusTarget = emailInputRef.current ?? closeBtnRef.current;
+    focusTarget?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab" || !dialogRef.current) return;
+      const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -58,8 +93,14 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="animate-page-enter w-full max-w-md rounded-xl border border-border-strong bg-obsidian-secondary p-6 shadow-2xl">
+      <div
+        ref={dialogRef}
+        className="animate-page-enter w-full max-w-md rounded-xl border border-border-strong bg-obsidian-secondary p-6 shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-border-strong bg-surface-primary text-gold">
@@ -73,6 +114,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-primary hover:text-ivory"
@@ -137,6 +179,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
                 Email
               </label>
               <input
+                ref={emailInputRef}
                 id="auth-email"
                 type="email"
                 required
@@ -169,14 +212,21 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
             </div>
 
             {error ? (
-              <div className="flex items-start gap-2 rounded-lg border border-error/45 bg-error/10 p-3 text-xs text-ivory">
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-lg border border-error/45 bg-error/10 p-3 text-xs text-ivory"
+              >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden="true" />
                 <span>{error}</span>
               </div>
             ) : null}
 
             {notice ? (
-              <div className="flex items-start gap-2 rounded-lg border border-success/45 bg-success/10 p-3 text-xs text-ivory">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-start gap-2 rounded-lg border border-success/45 bg-success/10 p-3 text-xs text-ivory"
+              >
                 <CheckCircle2
                   className="mt-0.5 h-4 w-4 shrink-0 text-success"
                   aria-hidden="true"

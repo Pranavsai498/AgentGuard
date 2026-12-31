@@ -5,6 +5,7 @@ import {
   FileUp,
   Globe,
   Loader2,
+  Mic,
   Plus,
   ShieldCheck,
   Sparkles,
@@ -29,6 +30,7 @@ import { buildEventsFromCustomerRun } from "../components/agentRing/ringReducer"
 import type { RingTopology } from "../components/agentRing/ringTypes";
 import { SpeakButton } from "../components/SpeakButton";
 import { EmptyState, LoadingState } from "../components/StatePanel";
+import { VoiceErrorReportPanel } from "../components/VoiceErrorReportPanel";
 import { useAuth } from "../contexts/AuthContext";
 import { nativeLanguageLabel } from "../lib/speech";
 import type {
@@ -95,6 +97,7 @@ export function MyWorkspacePage({
   const [reviewingClaimId, setReviewingClaimId] = useState<string | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewRevision, setReviewRevision] = useState(0);
+  const [showVoiceReport, setShowVoiceReport] = useState(false);
   const answerRef = useRef<HTMLElement | null>(null);
   const [latestRun, setLatestRun] = useState<CustomerRunDetailResponse | null>(null);
   const ringEvents = useMemo(
@@ -743,13 +746,22 @@ export function MyWorkspacePage({
                     : `${latestRun.claims_flagged} claim(s) flagged during verification — inspect before relying on this output.`}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
-                className="text-xs font-medium text-text-secondary hover:text-gold-soft hover:underline"
-              >
-                Open in Past Runs
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <SpeakButton
+                  text={
+                    pendingApprovalGroups.length > 0
+                      ? `Warning: ${pendingApprovalGroups.length} item needs your approval before treating this output as verified.`
+                      : `Warning: ${latestRun.claims_flagged} claim flagged during verification.`
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => navigate(`/my-runs/${latestRun.execution_id}`)}
+                  className="text-xs font-medium text-text-secondary hover:text-gold-soft hover:underline"
+                >
+                  Open in Past Runs
+                </button>
+              </div>
             </div>
           )}
 
@@ -830,6 +842,28 @@ export function MyWorkspacePage({
           </div>
         </section>
       ) : null}
+
+      <div className="space-y-3">
+        <button
+          type="button"
+          aria-expanded={showVoiceReport}
+          onClick={() => setShowVoiceReport((prev) => !prev)}
+          className="ag-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs"
+        >
+          <Mic className="h-4 w-4 text-gold" aria-hidden="true" />
+          <span>
+            {showVoiceReport ? t("voice.hideFromWorkspace") : t("voice.openFromWorkspace")}
+          </span>
+        </button>
+        {showVoiceReport ? (
+          <VoiceErrorReportPanel
+            accessToken={auth.accessToken}
+            orgId={auth.selectedOrg.org_id}
+            executionId={latestRun?.execution_id ?? null}
+            showHistory={false}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }

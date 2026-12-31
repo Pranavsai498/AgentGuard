@@ -220,12 +220,44 @@ def _build_deterministic_explanation(
     )
 
 
+_CURRENCY_RE = re.compile(r"[\$\u20b9\u20ac\u00a3]|\b(?:USD|INR|EUR|GBP)\b")
+_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|none|neither|without|cannot|can't|didn't|doesn't|isn't|aren't)\b",
+    re.IGNORECASE,
+)
+
+
 def _numbers_preserved(source_text: str, translated_text: str) -> bool:
     src_nums = set(re.findall(r"\d+(?:\.\d+)?", source_text))
     if not src_nums:
         return True
     dst_nums = set(re.findall(r"\d+(?:\.\d+)?", translated_text))
     return src_nums.issubset(dst_nums)
+
+
+def _critical_facts_preserved(
+    source_text: str,
+    translated_text: str,
+    *,
+    claim_short_id: str,
+    same_language_english: bool,
+) -> bool:
+    """Verify numbers, years, currency symbols, claim short ID, and EN negation polarity."""
+    if not _numbers_preserved(source_text, translated_text):
+        return False
+    src_currencies = {m.upper() for m in _CURRENCY_RE.findall(source_text)}
+    if src_currencies:
+        dst_currencies = {m.upper() for m in _CURRENCY_RE.findall(translated_text)}
+        if not src_currencies.issubset(dst_currencies):
+            return False
+    if claim_short_id not in translated_text:
+        return False
+    if same_language_english:
+        src_neg = bool(_NEGATION_RE.search(source_text))
+        dst_neg = bool(_NEGATION_RE.search(translated_text))
+        if src_neg != dst_neg:
+            return False
+    return True
 
 
 def get_or_generate_explanation(
@@ -338,9 +370,11 @@ def get_or_generate_explanation(
             explanation_text = candidate
             ai_translated = True
             model_used = gw_res.model
-            if gw_res.output.uncertainty_note or not _numbers_preserved(
+            if gw_res.output.uncertainty_note or not _critical_facts_preserved(
                 f"{claim.statement} {latest_verif.rationale if latest_verif else ''}",
                 candidate,
+                claim_short_id=claim.id[:8],
+                same_language_english=(language == "en" and claim.detected_language == "en"),
             ):
                 translation_uncertain = True
         except LLMGatewayError as exc:

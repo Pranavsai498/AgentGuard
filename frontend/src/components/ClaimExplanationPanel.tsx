@@ -309,7 +309,15 @@ export function ClaimExplanationPanel({
                     <ul className="space-y-1">
                       {report.evidence_references.map((ev) => (
                         <li key={ev.evidence_id} className="font-mono text-[10px]">
-                          {ev.evidence_id.slice(0, 8)} · {ev.source_type}:{" "}
+                          {ev.evidence_id.slice(0, 8)} · {ev.source_type}
+                          {ev.source_location ? (
+                            <span className="text-gold-soft">
+                              {" "}
+                              (p.{ev.source_location.paragraph_number}, chars{" "}
+                              {ev.source_location.char_start}-{ev.source_location.char_end})
+                            </span>
+                          ) : null}
+                          :{" "}
                           <span className="font-sans text-ivory">
                             {ev.original_snippet.slice(0, 140)}
                           </span>
