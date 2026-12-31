@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import {
   ApiClientError,
@@ -70,6 +71,7 @@ export function MyWorkspacePage({
   defaultMode = null,
   localOnlyMode = false,
 }: MyWorkspacePageProps) {
+  const { t } = useTranslation();
   const auth = useAuth();
   const navigate = useNavigate();
 
@@ -203,23 +205,23 @@ export function MyWorkspacePage({
   if (!auth.configured) {
     return (
       <EmptyState
-        title="Sign in service not configured"
-        description="Configure Supabase Auth in .env and frontend/.env to create a personal customer workspace."
+        title={t("workspace.authNotConfiguredTitle")}
+        description={t("workspace.authNotConfiguredDesc")}
         phaseNote="Customer Mode · Ready"
       />
     );
   }
 
   if (auth.loading) {
-    return <LoadingState label="Checking your workspace session..." />;
+    return <LoadingState label={t("workspace.checkingSession")} />;
   }
 
   if (!auth.accessToken) {
     return (
       <div className="space-y-5">
         <EmptyState
-          title="Welcome to AgentGuard Customer Mode"
-          description="Sign in or sign up to run tasks against your own documents with zero forced faults, real verification, and active fixing."
+          title={t("workspace.authTitle")}
+          description={t("workspace.authDescription")}
           phaseNote="Protected Workspace"
         />
         <div className="flex justify-center">
@@ -228,7 +230,7 @@ export function MyWorkspacePage({
             onClick={onOpenAuth}
             className="ag-btn-primary rounded-lg px-5 py-2.5 text-sm"
           >
-            Sign In / Create Account
+            {t("workspace.authButton")}
           </button>
         </div>
       </div>
@@ -239,10 +241,10 @@ export function MyWorkspacePage({
     return (
       <div className="ag-glass rounded-xl p-8 text-center">
         <h2 className="font-display text-2xl font-normal text-ivory">
-          Create Your Customer Workspace
+          {t("workspace.createWorkspaceTitle")}
         </h2>
         <p className="mx-auto mt-2 max-w-md text-sm text-text-secondary">
-          Your account needs a tenant-isolated workspace and daily usage quota before starting runs.
+          {t("workspace.createWorkspaceDescription")}
         </p>
         {error ? <p className="mt-3 text-xs text-error">{error}</p> : null}
         <button
@@ -261,7 +263,7 @@ export function MyWorkspacePage({
           }}
           className="ag-btn-primary mt-5 rounded-lg px-5 py-2.5 text-sm disabled:opacity-50"
         >
-          {bootstrapping ? "Creating…" : "Create Workspace"}
+          {bootstrapping ? t("workspace.creating") : t("workspace.createWorkspaceButton")}
         </button>
       </div>
     );
@@ -356,11 +358,11 @@ export function MyWorkspacePage({
       {auth.selectedOrg ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-obsidian-secondary px-4 py-2.5 text-xs text-text-secondary">
           <span>
-            Workspace:{" "}
+            {t("workspace.workspaceLabel")}{" "}
             <strong className="font-semibold text-ivory">{auth.selectedOrg.org_name}</strong>
           </span>
           <span className="font-heading text-[10px] font-semibold tracking-[0.12em] text-text-muted uppercase">
-            Tenant-Isolated · Zero Injected Faults
+            {t("workspace.tenantBadge")}
           </span>
         </div>
       ) : null}
@@ -379,7 +381,7 @@ export function MyWorkspacePage({
           >
             <div className="flex items-center gap-2 font-heading text-[10px] font-semibold tracking-[0.12em] text-gold uppercase">
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              Example Task
+              {t("workspace.exampleTask")}
             </div>
             <div className="mt-2 font-heading text-sm font-semibold text-ivory group-hover:text-gold-soft">
               {ex.title}
@@ -400,7 +402,7 @@ export function MyWorkspacePage({
             onClick={() => setError(null)}
             className="ag-btn-secondary rounded-md border-error/40 px-2.5 py-1 text-[11px]"
           >
-            Dismiss
+            {t("state.dismiss")}
           </button>
         </div>
       ) : null}
@@ -416,16 +418,14 @@ export function MyWorkspacePage({
                 htmlFor="customer-task"
                 className="block font-heading text-sm font-semibold text-ivory"
               >
-                What should your AI team work on?
+                {t("workspace.taskHeading")}
               </label>
-              <p className="mt-0.5 text-xs text-text-muted">
-                Treated strictly as untrusted data. No faults are injected in customer runs.
-              </p>
+              <p className="mt-0.5 text-xs text-text-muted">{t("workspace.taskHint")}</p>
             </div>
             <div className="flex items-center gap-2 rounded-lg border border-border-strong bg-obsidian px-3 py-1.5 text-xs">
               <ShieldCheck className="h-4 w-4 text-gold" aria-hidden="true" />
               <label htmlFor="protection-level" className="font-medium text-text-secondary">
-                Protection:
+                {t("workspace.protectionLabel")}
               </label>
               <select
                 id="protection-level"
@@ -433,8 +433,8 @@ export function MyWorkspacePage({
                 onChange={(e) => setProtectionLevel(e.target.value as "standard" | "strict")}
                 className="ag-input rounded-md px-2.5 py-1 text-xs font-medium"
               >
-                <option value="standard">Standard (Tier 1)</option>
-                <option value="strict">Strict (Tier 1 + Tier 2)</option>
+                <option value="standard">{t("workspace.protectionStandard")}</option>
+                <option value="strict">{t("workspace.protectionStrict")}</option>
               </select>
             </div>
           </div>
@@ -446,14 +446,14 @@ export function MyWorkspacePage({
             maxLength={16000}
             value={taskText}
             onChange={(e) => setTaskText(e.target.value)}
-            placeholder="Describe your task clearly..."
+            placeholder={t("workspace.taskPlaceholder")}
             className="ag-input mt-2.5 w-full rounded-lg p-3.5 text-sm"
           />
         </div>
 
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="space-y-3 rounded-lg border border-border-subtle bg-obsidian p-4">
-            <div className="ag-metric-label">Paste Text Sources</div>
+            <div className="ag-metric-label">{t("workspace.pasteSources")}</div>
             <input
               type="text"
               value={pastedLabel}
@@ -464,14 +464,14 @@ export function MyWorkspacePage({
                   handleAddSource();
                 }
               }}
-              placeholder="Source label"
+              placeholder={t("workspace.sourceLabelPlaceholder")}
               className="ag-input w-full rounded-lg px-3 py-2 text-xs"
             />
             <textarea
               rows={3}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
-              placeholder="Paste reference notes, policies, or report excerpts..."
+              placeholder={t("workspace.sourceTextPlaceholder")}
               className="ag-input w-full rounded-lg p-2.5 text-xs"
             />
             <button
@@ -480,7 +480,7 @@ export function MyWorkspacePage({
               className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
             >
               <Plus className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
-              Add Source
+              {t("workspace.addSource")}
             </button>
             {pastedSources.map((src, idx) => (
               <div
@@ -488,13 +488,16 @@ export function MyWorkspacePage({
                 className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-primary px-3 py-1.5 text-xs"
               >
                 <span className="truncate text-ivory">
-                  {src.label} <span className="text-text-muted">({src.text.length} chars)</span>
+                  {src.label}{" "}
+                  <span className="text-text-muted">
+                    ({src.text.length} {t("workspace.chars")})
+                  </span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setPastedSources((p) => p.filter((_, i) => i !== idx))}
                   className="text-text-muted transition hover:text-error"
-                  aria-label="Remove source"
+                  aria-label={t("workspace.removeSource")}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -503,11 +506,11 @@ export function MyWorkspacePage({
           </div>
 
           <div className="space-y-3 rounded-lg border border-border-subtle bg-obsidian p-4">
-            <div className="ag-metric-label">Upload Files &amp; Public URLs</div>
+            <div className="ag-metric-label">{t("workspace.uploadSection")}</div>
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-border-strong bg-surface-primary px-3 py-3.5 text-xs text-text-secondary transition-colors hover:border-gold hover:text-ivory">
               <FileUp className="h-4 w-4 text-gold" aria-hidden="true" />
               <span>
-                {uploading ? "Validating & scanning…" : "Upload .txt, .csv, .pdf, or .docx (Max 4 MB)"}
+                {uploading ? t("workspace.uploading") : t("workspace.uploadLabel")}
               </span>
               <input
                 type="file"
@@ -538,7 +541,7 @@ export function MyWorkspacePage({
                 className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs"
               >
                 <Globe className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
-                {fetchingUrl ? "…" : "Fetch"}
+                {fetchingUrl ? "…" : t("workspace.fetch")}
               </button>
             </div>
 
@@ -550,14 +553,14 @@ export function MyWorkspacePage({
                 <span className="truncate text-ivory">
                   {f.safe_filename} <span className="text-text-muted">({f.detected_type})</span>
                   {f.injection_flagged ? (
-                    <span className="ml-1.5 text-error">· Injection flagged</span>
+                    <span className="ml-1.5 text-error">{t("workspace.injectionFlagged")}</span>
                   ) : null}
                 </span>
                 <button
                   type="button"
                   onClick={() => setUploadedFiles((p) => p.filter((x) => x.file_id !== f.file_id))}
                   className="text-text-muted transition hover:text-error"
-                  aria-label="Remove file"
+                  aria-label={t("workspace.removeFile")}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -571,14 +574,14 @@ export function MyWorkspacePage({
                 <span className="truncate text-ivory">
                   {u.final_url}
                   {u.injection_flagged ? (
-                    <span className="ml-1.5 text-error">· Injection flagged</span>
+                    <span className="ml-1.5 text-error">{t("workspace.injectionFlagged")}</span>
                   ) : null}
                 </span>
                 <button
                   type="button"
                   onClick={() => setFetchedSources((p) => p.filter((_, i) => i !== idx))}
                   className="shrink-0 text-text-muted transition hover:text-error"
-                  aria-label="Remove fetched URL"
+                  aria-label={t("workspace.removeUrl")}
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -590,8 +593,8 @@ export function MyWorkspacePage({
         <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border-subtle pt-4">
           <span className="min-w-0 flex-1 text-xs text-text-muted">
             {protectionLevel === "strict"
-              ? "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims."
-              : "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims)."}
+              ? t("workspace.protectionStrictNote")
+              : t("workspace.protectionStandardNote")}
           </span>
           <button
             type="submit"
@@ -601,10 +604,10 @@ export function MyWorkspacePage({
             {submitting ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Running &amp; verifying…
+                {t("workspace.runningButton")}
               </>
             ) : (
-              "Start Run"
+              t("workspace.startRun")
             )}
           </button>
         </div>
@@ -617,11 +620,7 @@ export function MyWorkspacePage({
           className="flex items-center gap-3 rounded-lg border border-info/45 bg-info/10 px-4 py-3 text-xs text-ivory"
         >
           <Loader2 className="h-4 w-4 shrink-0 animate-spin text-info" aria-hidden="true" />
-          <span>
-            Your AI team is running and AgentGuard is verifying claims against your sources. Complex
-            LIVE tasks can take 30–120 seconds — stay on this page to see the ring replay and final
-            answer below.
-          </span>
+          <span>{t("workspace.runningBanner")}</span>
         </div>
       ) : null}
 
@@ -635,7 +634,7 @@ export function MyWorkspacePage({
           localOnlyMode={localOnlyMode}
           isCustomerRole={true}
           autoPlay={Boolean(latestRun)}
-          title="AgentGuard Ring · Customer View"
+          title={t("workspace.ringTitle")}
         />
       </div>
 

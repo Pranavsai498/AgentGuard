@@ -1,12 +1,15 @@
 import { Building2, Mail, ShieldCheck, Sparkles, User } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { ApiClientError, fetchCustomerTelemetry, fetchCustomerUsage } from "../api/client";
+import { LanguageSelector } from "../components/LanguageSelector";
 import { EmptyState, ErrorState, LoadingState } from "../components/StatePanel";
 import { useAuth } from "../contexts/AuthContext";
 import { getCached, setCached } from "../lib/swrCache";
 import type { CustomerQuotaResponse, CustomerTelemetryResponse } from "../types/api";
 
 export function ProfilePage() {
+  const { t } = useTranslation();
   const auth = useAuth();
   const orgId = auth.selectedOrg?.org_id ?? null;
   const quotaKey = orgId ? `${orgId}:profile-quota` : null;
@@ -82,12 +85,12 @@ export function ProfilePage() {
               </div>
               <div>
                 <h2 className="font-display text-xl font-normal text-ivory">{displayName}</h2>
-                <p className="text-xs text-text-muted">Customer &amp; Workspace Information</p>
+                <p className="text-xs text-text-muted">{t("profile.accountSubtitle")}</p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-border-strong bg-surface-primary px-3 py-0.5 font-heading text-[10px] font-semibold tracking-[0.1em] text-gold-soft uppercase">
               <ShieldCheck className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
-              {auth.selectedOrg.role}
+              {t(`roles.${auth.selectedOrg.role}`, { defaultValue: auth.selectedOrg.role })}
             </span>
           </div>
 
@@ -95,7 +98,7 @@ export function ProfilePage() {
             <div className="ag-panel rounded-lg p-3.5">
               <dt className="flex items-center gap-1.5 ag-metric-label">
                 <Mail className="h-3.5 w-3.5 text-info" aria-hidden="true" />
-                Email
+                {t("profile.email")}
               </dt>
               <dd className="mt-1.5 truncate font-medium text-ivory">
                 {auth.profile?.email ?? "Unavailable"}
@@ -104,19 +107,26 @@ export function ProfilePage() {
             <div className="ag-panel rounded-lg p-3.5">
               <dt className="flex items-center gap-1.5 ag-metric-label">
                 <Building2 className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
-                Workspace
+                {t("profile.workspace")}
               </dt>
               <dd className="mt-1.5 truncate font-medium text-ivory">
                 {auth.selectedOrg.org_name}
               </dd>
             </div>
             <div className="ag-panel rounded-lg p-3.5">
-              <dt className="ag-metric-label">User ID</dt>
+              <dt className="ag-metric-label">{t("profile.userId")}</dt>
               <dd
                 className="mt-1.5 truncate font-mono text-[11px] text-text-secondary"
                 title={auth.profile?.user_id}
               >
                 {auth.profile?.user_id ?? "—"}
+              </dd>
+            </div>
+            <div className="ag-panel flex flex-col justify-between gap-2 rounded-lg p-3.5">
+              <dt className="ag-metric-label">{t("profile.languageTitle")}</dt>
+              <dd className="flex flex-wrap items-center justify-between gap-2">
+                <LanguageSelector compact />
+                <span className="text-[11px] text-text-muted">{t("profile.languageSaved")}</span>
               </dd>
             </div>
             <div className="ag-panel rounded-lg p-3.5">

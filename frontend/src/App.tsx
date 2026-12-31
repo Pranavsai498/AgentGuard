@@ -1,4 +1,5 @@
 import { Suspense, lazy, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthModal } from "./components/AuthModal";
 import { SidebarLayout } from "./components/SidebarLayout";
@@ -41,6 +42,7 @@ const ProfilePage = lazy(() =>
 );
 
 function AppShell() {
+  const { t } = useTranslation();
   const health = useHealth();
   const auth = useAuth();
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -54,7 +56,7 @@ function AppShell() {
     return (
       <>
         <SidebarLayout health={health} onOpenAuth={openAuth}>
-          <LoadingState label="Restoring session..." />
+          <LoadingState label={t("app.restoringSession")} />
         </SidebarLayout>
         <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} />
       </>
@@ -64,7 +66,7 @@ function AppShell() {
   return (
     <>
       <SidebarLayout health={health} onOpenAuth={openAuth}>
-        <Suspense fallback={<LoadingState label="Loading page..." />}>
+        <Suspense fallback={<LoadingState label={t("app.loadingPage")} />}>
           <Routes key={auth.selectedOrg?.org_id ?? "signed-out"}>
             <Route
               path="/workspace"

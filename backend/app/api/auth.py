@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database.session import get_db
-from app.models.entities import Organization, OrganizationMember
+from app.models.entities import Organization, OrganizationMember, UserProfile
 from app.schemas.api import LoginEventResponse, MembershipSummary, MeResponse
 from app.schemas.core import AuditEventType
 from app.security.auth import AuthenticatedUser, OrgRole, get_current_user
@@ -47,10 +47,13 @@ def get_me(
         )
         for membership, org in rows
     ]
+    profile = db.get(UserProfile, user.user_id)
+    preferred_lang = profile.preferred_language if profile is not None else "en"
     return MeResponse(
         user_id=user.user_id,
         email=user.email,
         display_name=user.display_name,
+        preferred_language=preferred_lang,
         memberships=memberships,
     )
 
@@ -138,9 +141,12 @@ def customer_signup_bootstrap(
         )
         for membership, org in rows
     ]
+    profile = db.get(UserProfile, user.user_id)
+    preferred_lang = profile.preferred_language if profile is not None else "en"
     return MeResponse(
         user_id=user.user_id,
         email=user.email,
         display_name=user.display_name,
+        preferred_language=preferred_lang,
         memberships=memberships,
     )

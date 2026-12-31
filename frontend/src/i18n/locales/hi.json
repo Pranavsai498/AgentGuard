@@ -1,0 +1,155 @@
+{
+  "app": {
+    "subtitle": "AI सुरक्षा और स्थिरता",
+    "platform": "प्लेटफ़ॉर्म",
+    "apiStatus": "API स्थिति",
+    "connected": "कनेक्टेड",
+    "checking": "जाँच हो रही है…",
+    "unreachable": "पहुँच से बाहर",
+    "customer": "ग्राहक",
+    "lab": "लैब",
+    "member": "सदस्य",
+    "account": "खाता",
+    "localOnly": "केवल लोकल",
+    "killSwitchOn": "किल स्विच चालू",
+    "restoringSession": "सत्र पुनर्स्थापित हो रहा है...",
+    "loadingPage": "पेज लोड हो रहा है..."
+  },
+  "mode": {
+    "live": "LIVE · वास्तविक LLM",
+    "liveTitle": "लाइव LLM मोड से कनेक्टेड",
+    "mock": "MOCK · निश्चित",
+    "mockTitle": "निश्चित मॉक एजेंट — वास्तविक LLM आउटपुट नहीं",
+    "offline": "ऑफ़लाइन",
+    "offlineTitle": "/health पहुँच योग्य नहीं होने से बैकएंड मोड अज्ञात है"
+  },
+  "header": {
+    "refresh": "रिफ़्रेश",
+    "refreshAria": "बैकएंड स्वास्थ्य स्थिति रिफ़्रेश करें",
+    "signIn": "साइन इन",
+    "signOut": "साइन आउट",
+    "selectOrg": "संगठन चुनें",
+    "language": "भाषा",
+    "languageAria": "इंटरफ़ेस भाषा चुनें",
+    "languageChanged": "इंटरफ़ेस भाषा {{language}} में बदल दी गई है",
+    "languageSaveError": "लोकल में सहेजा गया; खाते से भाषा सिंक नहीं हो सकी।",
+    "openMenu": "नेविगेशन मेनू खोलें",
+    "closeMenu": "नेविगेशन मेनू बंद करें",
+    "primaryNav": "मुख्य नेविगेशन"
+  },
+  "navGroups": {
+    "start": "शुरू करें",
+    "reviewAndHelp": "समीक्षा और सहायता",
+    "inspectAndGovern": "जाँच और नियंत्रण"
+  },
+  "nav": {
+    "overview": {
+      "label": "लाइव डेमो",
+      "shortTitle": "लाइव डेमो"
+    },
+    "lab-runs": {
+      "label": "पिछले रन",
+      "shortTitle": "पिछले रन"
+    },
+    "dag": {
+      "label": "क्लेम मैप",
+      "shortTitle": "क्लेम मैप"
+    },
+    "audit": {
+      "label": "सुरक्षा लॉग",
+      "shortTitle": "सुरक्षा लॉग"
+    },
+    "settings": {
+      "label": "सुरक्षा सीमाएँ",
+      "shortTitle": "सुरक्षा सीमाएँ"
+    },
+    "workspace": {
+      "label": "नया कार्य",
+      "shortTitle": "नया कार्य"
+    },
+    "my-runs": {
+      "label": "पिछले रन",
+      "shortTitle": "पिछले रन"
+    },
+    "incidents": {
+      "label": "समस्याएँ और सुधार",
+      "shortTitle": "समस्याएँ"
+    },
+    "ask": {
+      "label": "AI से पूछें",
+      "shortTitle": "AI से पूछें"
+    },
+    "profile": {
+      "label": "प्रोफ़ाइल",
+      "shortTitle": "प्रोफ़ाइल"
+    }
+  },
+  "roles": {
+    "admin": "एडमिन",
+    "analyst": "विश्लेषक",
+    "viewer": "दर्शक",
+    "customer": "ग्राहक"
+  },
+  "state": {
+    "loading": "मॉड्यूल स्थिति लोड हो रही है...",
+    "errorTitle": "डेटा लोड नहीं हो सका",
+    "retry": "पुनः प्रयास करें",
+    "dismiss": "बंद करें"
+  },
+  "workspace": {
+    "workspaceLabel": "वर्कस्पेस:",
+    "tenantBadge": "पृथक टेनेंट · कोई कृत्रिम त्रुटि नहीं",
+    "exampleTask": "उदाहरण कार्य",
+    "taskHeading": "आपकी AI टीम को क्या काम करना चाहिए?",
+    "taskHint": "इसे पूरी तरह अविश्वसनीय डेटा माना जाता है। ग्राहक रन में कोई त्रुटि नहीं डाली जाती।",
+    "taskPlaceholder": "अपना कार्य स्पष्ट रूप से लिखें...",
+    "protectionLabel": "सुरक्षा:",
+    "protectionStandard": "मानक (Tier 1)",
+    "protectionStrict": "सख्त (Tier 1 + Tier 2)",
+    "protectionStandardNote": "मानक मोड: तेज़ Tier 1 नियम और ML जाँच (फ़्लैग किए गए जटिल दावे आगे भेजे जाते हैं)।",
+    "protectionStrictNote": "सख्त मोड: Tier 1 लोकल जाँच + फ़्लैग किए गए दावों की Tier 2 स्वतंत्र पुष्टि।",
+    "pasteSources": "टेक्स्ट स्रोत पेस्ट करें",
+    "sourceLabelPlaceholder": "स्रोत नाम",
+    "sourceTextPlaceholder": "संदर्भ नोट्स, नीतियाँ या रिपोर्ट अंश पेस्ट करें...",
+    "addSource": "स्रोत जोड़ें",
+    "removeSource": "स्रोत हटाएँ",
+    "uploadSection": "फ़ाइलें और सार्वजनिक URL अपलोड करें",
+    "uploadLabel": ".txt, .csv, .pdf, या .docx अपलोड करें (अधिकतम 4 MB)",
+    "uploading": "सत्यापन और स्कैनिंग…",
+    "fetch": "प्राप्त करें",
+    "removeFile": "फ़ाइल हटाएँ",
+    "removeUrl": "URL हटाएँ",
+    "injectionFlagged": "· इंजेक्शन मिला",
+    "chars": "अक्षर",
+    "startRun": "रन शुरू करें",
+    "runningButton": "चल रहा है और सत्यापित हो रहा है…",
+    "runningBanner": "आपकी AI टीम चल रही है और AgentGuard आपके स्रोतों से दावों को सत्यापित कर रहा है। बड़े LIVE कार्यों में 30–120 सेकंड लग सकते हैं — रिंग रीप्ले और अंतिम उत्तर देखने के लिए इसी पेज पर रहें।",
+    "authTitle": "AgentGuard ग्राहक मोड में आपका स्वागत है",
+    "authDescription": "अपने दस्तावेज़ों पर बिना किसी कृत्रिम त्रुटि के वास्तविक सत्यापन और सुधार के साथ कार्य चलाने के लिए साइन इन या साइन अप करें।",
+    "authButton": "साइन इन / खाता बनाएँ",
+    "createWorkspaceTitle": "अपना ग्राहक वर्कस्पेस बनाएँ",
+    "createWorkspaceDescription": "रन शुरू करने से पहले आपके खाते को एक पृथक वर्कस्पेस और दैनिक सीमा की आवश्यकता है।",
+    "createWorkspaceButton": "वर्कस्पेस बनाएँ",
+    "creating": "बनाया जा रहा है…",
+    "checkingSession": "आपके वर्कस्पेस सत्र की जाँच हो रही है...",
+    "authNotConfiguredTitle": "साइन इन सेवा कॉन्फ़िगर नहीं है",
+    "authNotConfiguredDesc": "व्यक्तिगत ग्राहक वर्कस्पेस के लिए .env और frontend/.env में Supabase Auth कॉन्फ़िगर करें।",
+    "ringTitle": "AgentGuard रिंग · ग्राहक दृश्य"
+  },
+  "profile": {
+    "languageTitle": "भाषा प्राथमिकता",
+    "languageHint": "मूल दस्तावेज़, दावे या ID बदले बिना आपके खाते में सहेजा जाता है।",
+    "languageSaved": "प्राथमिकता आपके खाते से सिंक हो गई है।",
+    "languageLocalOnly": "सभी डिवाइस पर सिंक करने के लिए साइन इन करें।",
+    "accountSubtitle": "ग्राहक और वर्कस्पेस जानकारी",
+    "email": "ईमेल",
+    "workspace": "वर्कस्पेस",
+    "userId": "यूज़र ID"
+  },
+  "languages": {
+    "en": "English",
+    "te": "తెలుగు",
+    "hi": "हिन्दी",
+    "ta": "தமிழ்"
+  }
+}

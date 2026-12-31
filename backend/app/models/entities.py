@@ -38,10 +38,19 @@ class UserProfile(Base, TimestampMixin):
     """Application profile keyed by Supabase Auth user UUID."""
 
     __tablename__ = "user_profiles"
+    __table_args__ = (
+        CheckConstraint(
+            "preferred_language IN ('en','te','hi','ta')",
+            name="preferred_language_valid",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
     display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    preferred_language: Mapped[str] = mapped_column(
+        String(8), default="en", server_default="en", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 

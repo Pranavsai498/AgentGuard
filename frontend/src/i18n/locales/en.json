@@ -1,0 +1,155 @@
+{
+  "app": {
+    "subtitle": "AI Resilience",
+    "platform": "Platform",
+    "apiStatus": "API Status",
+    "connected": "Connected",
+    "checking": "Checking…",
+    "unreachable": "Unreachable",
+    "customer": "Customer",
+    "lab": "Lab",
+    "member": "Member",
+    "account": "Account",
+    "localOnly": "Local-Only",
+    "killSwitchOn": "Kill Switch On",
+    "restoringSession": "Restoring session...",
+    "loadingPage": "Loading page..."
+  },
+  "mode": {
+    "live": "LIVE · Real LLM",
+    "liveTitle": "Connected to live LLM execution mode",
+    "mock": "MOCK · Deterministic",
+    "mockTitle": "Deterministic mock agents — NOT real LLM outputs",
+    "offline": "Offline",
+    "offlineTitle": "Backend mode unknown because /health is unreachable"
+  },
+  "header": {
+    "refresh": "Refresh",
+    "refreshAria": "Refresh backend health status",
+    "signIn": "Sign In",
+    "signOut": "Sign Out",
+    "selectOrg": "Select organization",
+    "language": "Language",
+    "languageAria": "Select interface language",
+    "languageChanged": "Interface language changed to {{language}}",
+    "languageSaveError": "Saved locally; could not sync language preference to your account.",
+    "openMenu": "Open navigation menu",
+    "closeMenu": "Close navigation menu",
+    "primaryNav": "Primary navigation"
+  },
+  "navGroups": {
+    "start": "Start",
+    "reviewAndHelp": "Review & Help",
+    "inspectAndGovern": "Inspect & Govern"
+  },
+  "nav": {
+    "overview": {
+      "label": "Live Demo",
+      "shortTitle": "Live Demo"
+    },
+    "lab-runs": {
+      "label": "Past Runs",
+      "shortTitle": "Past Runs"
+    },
+    "dag": {
+      "label": "Claim Map",
+      "shortTitle": "Claim Map"
+    },
+    "audit": {
+      "label": "Security Log",
+      "shortTitle": "Security Log"
+    },
+    "settings": {
+      "label": "Safety Limits",
+      "shortTitle": "Safety Limits"
+    },
+    "workspace": {
+      "label": "New Task",
+      "shortTitle": "New Task"
+    },
+    "my-runs": {
+      "label": "Past Runs",
+      "shortTitle": "Past Runs"
+    },
+    "incidents": {
+      "label": "Issues & Fixes",
+      "shortTitle": "Issues & Fixes"
+    },
+    "ask": {
+      "label": "Ask AI",
+      "shortTitle": "Ask AI"
+    },
+    "profile": {
+      "label": "Profile",
+      "shortTitle": "Profile"
+    }
+  },
+  "roles": {
+    "admin": "admin",
+    "analyst": "analyst",
+    "viewer": "viewer",
+    "customer": "customer"
+  },
+  "state": {
+    "loading": "Loading module state...",
+    "errorTitle": "Unable to load data",
+    "retry": "Retry",
+    "dismiss": "Dismiss"
+  },
+  "workspace": {
+    "workspaceLabel": "Workspace:",
+    "tenantBadge": "Tenant-Isolated · Zero Injected Faults",
+    "exampleTask": "Example Task",
+    "taskHeading": "What should your AI team work on?",
+    "taskHint": "Treated strictly as untrusted data. No faults are injected in customer runs.",
+    "taskPlaceholder": "Describe your task clearly...",
+    "protectionLabel": "Protection:",
+    "protectionStandard": "Standard (Tier 1)",
+    "protectionStrict": "Strict (Tier 1 + Tier 2)",
+    "protectionStandardNote": "Standard mode: fast Tier 1 local rules & ML check (escalates flagged complex claims).",
+    "protectionStrictNote": "Strict mode: Tier 1 local check + Tier 2 independent verifier on flagged claims.",
+    "pasteSources": "Paste Text Sources",
+    "sourceLabelPlaceholder": "Source label",
+    "sourceTextPlaceholder": "Paste reference notes, policies, or report excerpts...",
+    "addSource": "Add Source",
+    "removeSource": "Remove source",
+    "uploadSection": "Upload Files & Public URLs",
+    "uploadLabel": "Upload .txt, .csv, .pdf, or .docx (Max 4 MB)",
+    "uploading": "Validating & scanning…",
+    "fetch": "Fetch",
+    "removeFile": "Remove file",
+    "removeUrl": "Remove fetched URL",
+    "injectionFlagged": "· Injection flagged",
+    "chars": "chars",
+    "startRun": "Start Run",
+    "runningButton": "Running & verifying…",
+    "runningBanner": "Your AI team is running and AgentGuard is verifying claims against your sources. Complex LIVE tasks can take 30–120 seconds — stay on this page to see the ring replay and final answer below.",
+    "authTitle": "Welcome to AgentGuard Customer Mode",
+    "authDescription": "Sign in or sign up to run tasks against your own documents with zero forced faults, real verification, and active fixing.",
+    "authButton": "Sign In / Create Account",
+    "createWorkspaceTitle": "Create Your Customer Workspace",
+    "createWorkspaceDescription": "Your account needs a tenant-isolated workspace and daily usage quota before starting runs.",
+    "createWorkspaceButton": "Create Workspace",
+    "creating": "Creating…",
+    "checkingSession": "Checking your workspace session...",
+    "authNotConfiguredTitle": "Sign in service not configured",
+    "authNotConfiguredDesc": "Configure Supabase Auth in .env and frontend/.env to create a personal customer workspace.",
+    "ringTitle": "AgentGuard Ring · Customer View"
+  },
+  "profile": {
+    "languageTitle": "Language Preference",
+    "languageHint": "Saved to your account and applied across sessions without changing source documents, claims, or IDs.",
+    "languageSaved": "Preference synced to your account.",
+    "languageLocalOnly": "Sign in to sync this language across devices.",
+    "accountSubtitle": "Customer & Workspace Information",
+    "email": "Email",
+    "workspace": "Workspace",
+    "userId": "User ID"
+  },
+  "languages": {
+    "en": "English",
+    "te": "తెలుగు",
+    "hi": "हिन्दी",
+    "ta": "தமிழ்"
+  }
+}

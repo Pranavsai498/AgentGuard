@@ -1,10 +1,12 @@
 import { LogIn, LogOut, Menu, RefreshCw, Shield, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { CUSTOMER_NAV_PAGES, NAV_PAGES } from "../data/pages";
 import type { HealthState } from "../hooks/useHealth";
 import { prefetchRoute } from "../lib/routePrefetch";
+import { LanguageSelector } from "./LanguageSelector";
 import { ModeBadge } from "./ModeBadge";
 
 interface SidebarLayoutProps {
@@ -14,6 +16,7 @@ interface SidebarLayoutProps {
 }
 
 export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutProps) {
+  const { t } = useTranslation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const auth = useAuth();
   const location = useLocation();
@@ -37,10 +40,21 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
         (page.path === "/lab-runs" && location.pathname.startsWith("/lab-runs/")),
     ) ?? (showCustomerSidebar ? CUSTOMER_NAV_PAGES[0] : NAV_PAGES[0]);
 
-  const workspaceLabel = showCustomerSidebar ? "Customer" : "Lab";
+  const workspaceLabel = showCustomerSidebar ? t("app.customer") : t("app.lab");
   const userName =
-    auth.profile?.display_name?.trim() || auth.profile?.email?.split("@")[0] || "Account";
+    auth.profile?.display_name?.trim() || auth.profile?.email?.split("@")[0] || t("app.account");
   const userInitial = userName.charAt(0).toUpperCase() || "A";
+
+  const groupLabel = (rawGroup: string): string => {
+    if (rawGroup === "Start") return t("navGroups.start");
+    if (rawGroup === "Review & Help") return t("navGroups.reviewAndHelp");
+    if (rawGroup === "Inspect & Govern") return t("navGroups.inspectAndGovern");
+    return rawGroup;
+  };
+  const roleLabel = (rawRole: string | null): string => {
+    if (!rawRole) return t("app.member");
+    return t(`roles.${rawRole}`, { defaultValue: rawRole });
+  };
 
   const renderGroupedPages = (pages: typeof NAV_PAGES, closeOnClick: boolean) => {
     const groups: Array<{ name: string; items: typeof NAV_PAGES }> = [];
@@ -58,7 +72,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
           <div key={grp.name}>
             {groupIdx > 0 ? <div className="mb-4 border-t border-border-subtle/70" /> : null}
             <div className="mb-1.5 px-3 font-heading text-[10px] font-semibold tracking-[0.14em] text-text-muted uppercase">
-              {grp.name}
+              {groupLabel(grp.name)}
             </div>
             <div className="space-y-1">
               {grp.items.map((page) => {
@@ -75,7 +89,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                     }}
                     className={({ isActive }) =>
                       [
-                        "ag-btn-press group relative flex items-center gap-3 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors",
+                        "ag-btn-press group relative flex min-h-[2.25rem] items-center gap-3 rounded-lg border px-3 py-2 text-[13px] font-medium transition-colors",
                         isActive
                           ? "border-border-strong bg-gold/[0.09] text-gold-soft"
                           : "border-transparent text-text-secondary hover:bg-surface-primary hover:text-ivory",
@@ -99,7 +113,9 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
-                        <span className="truncate">{page.label}</span>
+                        <span className="min-w-0 break-words leading-snug">
+                          {t(`nav.${page.id}.label`, { defaultValue: page.label })}
+                        </span>
                       </>
                     )}
                   </NavLink>
@@ -133,7 +149,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               : "border border-transparent text-text-muted hover:text-ivory"
           }`}
         >
-          Customer
+          {t("app.customer")}
         </button>
         <button
           type="button"
@@ -147,14 +163,14 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               : "border border-transparent text-text-muted hover:text-ivory"
           }`}
         >
-          Lab
+          {t("app.lab")}
         </button>
       </div>
     );
   };
 
   const renderNavLinks = (closeOnClick: boolean) => (
-    <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Primary navigation">
+    <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label={t("header.primaryNav")}>
       {renderModeSwitcher(closeOnClick)}
       {showCustomerSidebar
         ? renderGroupedPages(CUSTOMER_NAV_PAGES, closeOnClick)
@@ -172,29 +188,29 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-medium text-ivory">{userName}</div>
             <div className="truncate text-[10px] text-text-muted capitalize">
-              {role ?? "Member"}
+              {roleLabel(role)}
             </div>
           </div>
         </div>
       ) : null}
       <div className="space-y-1.5 text-[11px] text-text-muted">
         <div className="flex items-center justify-between">
-          <span>Platform</span>
+          <span>{t("app.platform")}</span>
           <span className="font-mono text-[10px] text-text-secondary">v1.0</span>
         </div>
         <div className="flex items-center justify-between">
-          <span>API Status</span>
+          <span>{t("app.apiStatus")}</span>
           {health.status === "ok" ? (
             <span className="inline-flex items-center gap-1.5 font-medium text-success">
               <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-              Connected
+              {t("app.connected")}
             </span>
           ) : health.status === "loading" ? (
-            <span className="font-medium text-info">Checking…</span>
+            <span className="font-medium text-info">{t("app.checking")}</span>
           ) : (
             <span className="inline-flex items-center gap-1.5 font-medium text-error">
               <span className="h-1.5 w-1.5 rounded-full bg-error" aria-hidden="true" />
-              Unreachable
+              {t("app.unreachable")}
             </span>
           )}
         </div>
@@ -215,7 +231,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               AgentGuard
             </div>
             <div className="truncate font-heading text-[9.5px] font-semibold tracking-[0.18em] text-text-muted uppercase">
-              AI Resilience
+              {t("app.subtitle")}
             </div>
           </div>
         </div>
@@ -243,7 +259,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 className="rounded-lg p-1.5 text-text-secondary hover:bg-surface-primary hover:text-ivory"
-                aria-label="Close navigation menu"
+                aria-label={t("header.closeMenu")}
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -262,7 +278,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               type="button"
               onClick={() => setMobileOpen(true)}
               className="ag-btn-secondary rounded-lg p-2 lg:hidden"
-              aria-label="Open navigation menu"
+              aria-label={t("header.openMenu")}
             >
               <Menu className="h-4.5 w-4.5" aria-hidden="true" />
             </button>
@@ -272,23 +288,26 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                 <span aria-hidden="true" className="text-border-strong">
                   /
                 </span>
-                <span className="truncate text-gold-soft">{activePage.shortTitle}</span>
+                <span className="truncate text-gold-soft">
+                  {t(`nav.${activePage.id}.shortTitle`, { defaultValue: activePage.shortTitle })}
+                </span>
               </div>
-              <h1 className="truncate font-heading text-lg font-semibold tracking-tight text-ivory sm:text-[19px]">
-                {activePage.label}
+              <h1 className="break-words font-heading text-lg font-semibold leading-snug tracking-tight text-ivory sm:text-[19px]">
+                {t(`nav.${activePage.id}.label`, { defaultValue: activePage.label })}
               </h1>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <LanguageSelector compact />
             {health.data?.local_only_mode ? (
               <span className="rounded-full border border-border-strong bg-surface-primary px-2.5 py-1 text-[11px] font-medium text-gold-soft">
-                Local-Only
+                {t("app.localOnly")}
               </span>
             ) : null}
             {health.data?.kill_switch_active ? (
               <span className="rounded-full border border-error/60 bg-error/15 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-ivory uppercase">
-                Kill Switch On
+                {t("app.killSwitchOn")}
               </span>
             ) : null}
             <ModeBadge
@@ -299,17 +318,17 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
               type="button"
               onClick={health.refresh}
               className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
-              aria-label="Refresh backend health status"
+              aria-label={t("header.refreshAria")}
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 text-text-secondary ${health.status === "loading" ? "animate-spin" : ""}`}
                 aria-hidden="true"
               />
-              <span className="hidden sm:inline">Refresh</span>
+              <span className="hidden sm:inline">{t("header.refresh")}</span>
             </button>
             {auth.profile && auth.profile.memberships.length > 1 ? (
               <select
-                aria-label="Select organization"
+                aria-label={t("header.selectOrg")}
                 value={auth.selectedOrg?.org_id ?? ""}
                 onChange={(e) => auth.setSelectedOrgId(e.target.value)}
                 className="ag-input rounded-lg px-2.5 py-1.5 text-xs"
@@ -328,7 +347,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                 className="ag-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs"
               >
                 <LogOut className="h-3.5 w-3.5 text-text-secondary" aria-hidden="true" />
-                Sign Out
+                {t("header.signOut")}
               </button>
             ) : (
               <button
@@ -337,7 +356,7 @@ export function SidebarLayout({ health, onOpenAuth, children }: SidebarLayoutPro
                 className="ag-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs"
               >
                 <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
-                Sign In
+                {t("header.signIn")}
               </button>
             )}
           </div>

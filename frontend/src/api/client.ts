@@ -22,6 +22,8 @@ import type {
   SafeSettingsResponse,
   ShowcaseReplayItem,
   SplitScreenDemoResponse,
+  SupportedLanguageCode,
+  SupportedLanguageItem,
   UploadedFileResponse,
   UrlFetchResponse,
 } from "../types/api";
@@ -166,6 +168,24 @@ async function requestJson<T>(
 
 export async function fetchHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>("/health", { method: "GET" });
+}
+
+export async function fetchSupportedLanguages(): Promise<SupportedLanguageItem[]> {
+  return requestJson<SupportedLanguageItem[]>("/languages", { method: "GET" });
+}
+
+export async function updateUserLanguage(
+  accessToken: string,
+  language: SupportedLanguageCode,
+): Promise<{ user_id: string; preferred_language: SupportedLanguageCode }> {
+  return requestJson<{ user_id: string; preferred_language: SupportedLanguageCode }>(
+    "/auth/language",
+    {
+      method: "PUT",
+      body: JSON.stringify({ language }),
+    },
+    accessToken,
+  );
 }
 
 export async function fetchMe(accessToken: string): Promise<MeResponse> {

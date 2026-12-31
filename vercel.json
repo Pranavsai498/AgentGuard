@@ -38,6 +38,18 @@
       }
     },
     {
+      "source": "/languages",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/multilingual/(.*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
       "source": "/orgs",
       "destination": {
         "service": "backend"

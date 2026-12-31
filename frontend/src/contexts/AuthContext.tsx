@@ -14,7 +14,9 @@ import {
   createOrganization,
   fetchMe,
   recordLoginEvent,
+  updateUserLanguage,
 } from "../api/client";
+import { normalizeLanguageCode, setAppLanguage, type SupportedLanguageCode } from "../i18n";
 import { clearSwrCache } from "../lib/swrCache";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import type { MeResponse, MembershipSummary } from "../types/api";
@@ -34,6 +36,7 @@ interface AuthContextValue {
   refreshProfile: () => Promise<void>;
   createOrg: (name: string, slug: string) => Promise<void>;
   bootstrapCustomer: () => Promise<void>;
+  updateLanguage: (code: SupportedLanguageCode) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -55,6 +58,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (reqId !== profileReqIdRef.current) return;
       setProfile(me);
       setProfileError(null);
+      if (me.preferred_language) {
+        void setAppLanguage(normalizeLanguageCode(me.preferred_language));
+      }
       setSelectedOrgId((prev) => {
         if (prev && me.memberships.some((m) => m.org_id === prev)) {
           return prev;
@@ -205,6 +211,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [session]);
 
+  const updateLanguage = useCallback(
+    async (code: SupportedLanguageCode) => {
+      const normalized = normalizeLanguageCode(code);
+      if (!session?.access_token) return;
+      const res = await updateUserLanguage(session.access_token, normalized);
+      setProfile((prev) =>
+        prev ? { ...prev, preferred_language: res.preferred_language } : prev,
+      );
+    },
+    [session],
+  );
+
   const selectedOrg =
     profile?.memberships.find((m) => m.org_id === selectedOrgId) ??
     profile?.memberships[0] ??
@@ -227,6 +245,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         refreshProfile,
         createOrg,
         bootstrapCustomer,
+        updateLanguage,
       }}
     >
       {children}

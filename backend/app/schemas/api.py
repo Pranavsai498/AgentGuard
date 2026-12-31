@@ -28,6 +28,7 @@ class MeResponse(BaseModel):
     user_id: str
     email: str
     display_name: str | None
+    preferred_language: str = "en"
     memberships: list[MembershipSummary]
 
 

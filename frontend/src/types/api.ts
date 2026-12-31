@@ -1,5 +1,15 @@
 export type RuntimeMode = "MOCK" | "LIVE";
 
+export type SupportedLanguageCode = "en" | "te" | "hi" | "ta";
+
+export interface SupportedLanguageItem {
+  code: SupportedLanguageCode;
+  name: string;
+  native_name: string;
+  speech_locale: string;
+  font_family: string;
+}
+
 export interface HealthResponse {
   status: "ok";
   service: string;
@@ -46,6 +56,7 @@ export interface MeResponse {
   user_id: string;
   email: string;
   display_name: string | null;
+  preferred_language?: SupportedLanguageCode;
   memberships: MembershipSummary[];
 }
 

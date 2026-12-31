@@ -17,6 +17,7 @@ from app.api.customer import router as customer_router
 from app.api.errors import register_exception_handlers
 from app.api.executions import router as executions_router
 from app.api.health import build_health_router
+from app.api.multilingual import router as multilingual_router
 from app.api.orgs import router as orgs_router
 from app.api.provenance import router as provenance_router
 from app.api.recovery import router as recovery_router
@@ -142,6 +143,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
 
     app.include_router(build_health_router(resolved_settings, limiter))
+    app.include_router(multilingual_router)
     app.include_router(auth_router)
     app.include_router(chat_router)
     app.include_router(customer_router)
