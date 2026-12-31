@@ -237,17 +237,28 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
       translated_summary: null,
       input_method: "voice",
       edited_before_submit: true,
-      status: "submitted",
+      status: "rerun_completed",
+      rerun_execution_id: "rerun-exec-99",
+      rerun_status: "completed",
+      rerun_error: null,
       created_at: "2026-12-31T00:00:00Z",
     });
 
+    const onRerunComplete = vi.fn();
     const { rerender } = render(
-      <VoiceErrorReportPanel accessToken="test-token" orgId="org-1" showHistory={true} />,
+      <MemoryRouter>
+        <VoiceErrorReportPanel
+          accessToken="test-token"
+          orgId="org-1"
+          showHistory={true}
+          onRerunComplete={onRerunComplete}
+        />
+      </MemoryRouter>,
     );
     expect(
       screen.getByText("Voice input is unavailable in this browser. Use the text box below instead."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit Report" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit & Re-run Model" })).toBeDisabled();
 
     // Mock SpeechRecognition with permission denied first, then transcript capture.
     let denyOnce = true;
@@ -280,7 +291,16 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
       value: FakeRecognition,
     });
 
-    rerender(<VoiceErrorReportPanel accessToken="test-token" orgId="org-1" showHistory={true} />);
+    rerender(
+      <MemoryRouter>
+        <VoiceErrorReportPanel
+          accessToken="test-token"
+          orgId="org-1"
+          showHistory={true}
+          onRerunComplete={onRerunComplete}
+        />
+      </MemoryRouter>,
+    );
     // Force a fresh component mount check by clicking Start Voice Recording.
     fireEvent.click(screen.getByRole("button", { name: "Start Voice Recording" }));
     await waitFor(() =>
@@ -299,10 +319,10 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
 
     fireEvent.change(textarea, { target: { value: "Wrong revenue figure corrected by user" } });
     expect(screen.getByText("Edited before submit")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Submit Report" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Submit & Re-run Model" })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.click(screen.getByRole("button", { name: "Submit Report" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this report/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Re-run Model" }));
 
     await waitFor(() =>
       expect(mockSubmitVoice).toHaveBeenCalledWith("test-token", "org-1", {
@@ -313,7 +333,84 @@ describe("Multilingual, TTS, voice, and accessible DAG components", () => {
         input_method: "voice",
         edited_before_submit: true,
         confirmed_by_user: true,
+        rerun_model: true,
       }),
+    );
+    expect(onRerunComplete).toHaveBeenCalledWith("rerun-exec-99");
+    const rerunLinks = screen.getAllByRole("link", { name: /Open New Re-Run/i });
+    expect(rerunLinks.length).toBeGreaterThanOrEqual(1);
+    expect(rerunLinks[0]).toHaveAttribute("href", "/my-runs/rerun-exec-99");
+  });
+
+  it("allows disabling automatic re-run and surfaces re-run failure warnings safely", async () => {
+    mockSubmitVoice.mockResolvedValueOnce({
+      id: "vr-skip",
+      org_id: "org-1",
+      workflow_execution_id: null,
+      claim_id: null,
+      original_transcript: "Save without rerun",
+      detected_language: "en",
+      translated_summary: null,
+      input_method: "text",
+      edited_before_submit: false,
+      status: "submitted",
+      rerun_execution_id: null,
+      rerun_status: "skipped",
+      rerun_error: null,
+      created_at: "2026-12-31T00:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <VoiceErrorReportPanel accessToken="test-token" orgId="org-1" showHistory={false} />
+      </MemoryRouter>,
+    );
+
+    const textarea = screen.getByLabelText(/Error report transcript/i);
+    fireEvent.change(textarea, { target: { value: "Save without rerun" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Re-run the AI model immediately/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this report/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit Report" }));
+
+    await waitFor(() =>
+      expect(mockSubmitVoice).toHaveBeenCalledWith("test-token", "org-1", {
+        transcript: "Save without rerun",
+        language_hint: "en",
+        workflow_execution_id: null,
+        claim_id: null,
+        input_method: "text",
+        edited_before_submit: false,
+        confirmed_by_user: true,
+        rerun_model: false,
+      }),
+    );
+
+    mockSubmitVoice.mockResolvedValueOnce({
+      id: "vr-fail",
+      org_id: "org-1",
+      workflow_execution_id: null,
+      claim_id: null,
+      original_transcript: "Trigger failed rerun",
+      detected_language: "en",
+      translated_summary: null,
+      input_method: "text",
+      edited_before_submit: false,
+      status: "rerun_failed",
+      rerun_execution_id: null,
+      rerun_status: "failed",
+      rerun_error: "Daily limit reached",
+      created_at: "2026-12-31T00:00:00Z",
+    });
+
+    fireEvent.change(textarea, { target: { value: "Trigger failed rerun" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Re-run the AI model immediately/i }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /I reviewed this report/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit & Re-run Model" }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/Report saved, but the model re-run failed: Daily limit reached/i),
+      ).toBeInTheDocument(),
     );
   });
 

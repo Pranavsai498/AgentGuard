@@ -621,5 +621,8 @@ export interface VoiceReportResponse {
   input_method: "voice" | "text" | string;
   edited_before_submit: boolean;
   status: string;
+  rerun_execution_id?: string | null;
+  rerun_status?: "completed" | "failed" | "skipped" | string;
+  rerun_error?: string | null;
   created_at: string;
 }

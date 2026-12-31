@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ApiClientError,
   getCustomerRunDetail,
@@ -138,6 +138,7 @@ interface CustomerRunDetailPageProps {
 
 export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDetailPageProps) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const { executionId } = useParams<{ executionId: string }>();
   const auth = useAuth();
   const [run, setRun] = useState<CustomerRunDetailResponse | null>(null);
@@ -1119,6 +1120,9 @@ export function CustomerRunDetailPage({ backPath = "/my-runs" }: CustomerRunDeta
         orgId={auth.selectedOrg.org_id}
         executionId={run.execution_id}
         showHistory={false}
+        onRerunComplete={(newExecId) => {
+          navigate(`/my-runs/${newExecId}`);
+        }}
       />
 
       <RunChatPanel executionId={run.execution_id} title="Ask AI about this run" />

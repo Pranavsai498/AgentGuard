@@ -13,7 +13,14 @@ from sqlalchemy.orm import Session
 from app.agents.mock_tools import wrap_untrusted_data_block
 from app.core.config import RuntimeMode, Settings
 from app.database.session import get_db
-from app.models.entities import Claim, UserProfile, VoiceReport, WorkflowExecution
+from app.models.entities import (
+    AuditLog,
+    Claim,
+    CustomerInput,
+    UserProfile,
+    VoiceReport,
+    WorkflowExecution,
+)
 from app.schemas.core import AuditEventType
 from app.security.auth import (
     AuthenticatedUser,
@@ -25,6 +32,8 @@ from app.security.auth import (
 from app.security.injection_scanner import scan_untrusted_text
 from app.services.accessibility_report import build_accessible_claim_report
 from app.services.audit import append_audit_log
+from app.services.customer_runner import execute_customer_run
+from app.services.execution_events import ExecutionBroker
 from app.services.language_detection import detect_language
 from app.services.llm_gateway import LiteLLMGateway, LLMGatewayError, RunBudgetTracker
 from app.services.multilingual_explanation import (
@@ -32,6 +41,9 @@ from app.services.multilingual_explanation import (
     TargetLanguage,
     get_or_generate_explanation,
 )
+from app.services.quotas import QuotaExceededError, consume_run_quota
+from app.services.tier1_verifier import Tier1Verifier
+from app.services.tier2_verifier import Tier2Verifier
 
 router = APIRouter(tags=["multilingual"])
 
@@ -123,6 +135,7 @@ class VoiceReportCreateRequest(BaseModel):
     input_method: Literal["voice", "text"] = "voice"
     edited_before_submit: bool = False
     confirmed_by_user: bool = False
+    rerun_model: bool = True
 
 
 class VoiceReportResponse(BaseModel):
@@ -138,6 +151,9 @@ class VoiceReportResponse(BaseModel):
     input_method: str
     edited_before_submit: bool
     status: str
+    rerun_execution_id: str | None = None
+    rerun_status: Literal["completed", "failed", "skipped"] = "skipped"
+    rerun_error: str | None = None
     created_at: datetime
 
 
@@ -346,14 +362,15 @@ def submit_voice_error_report(
             detail="Review and confirm the transcript before submitting.",
         )
 
+    original_exec: WorkflowExecution | None = None
     if body.workflow_execution_id:
-        ex_row = db.execute(
-            select(WorkflowExecution.id).where(
+        original_exec = db.execute(
+            select(WorkflowExecution).where(
                 WorkflowExecution.id == body.workflow_execution_id,
                 WorkflowExecution.org_id == principal.org_id,
             )
         ).scalar_one_or_none()
-        if ex_row is None:
+        if original_exec is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Run not found.")
 
     if body.claim_id:
@@ -435,10 +452,142 @@ def submit_voice_error_report(
             "detected_language": detected_lang,
             "input_method": body.input_method,
             "injection_flagged": scan.flagged,
+            "rerun_requested": body.rerun_model,
         },
         commit=True,
     )
     db.refresh(report)
+
+    rerun_execution_id: str | None = None
+    rerun_status: Literal["completed", "failed", "skipped"] = "skipped"
+    rerun_error: str | None = None
+
+    if body.rerun_model:
+        try:
+            quota = consume_run_quota(db, principal.org_id)
+            original_ci: CustomerInput | None = None
+            if body.workflow_execution_id:
+                original_ci = db.execute(
+                    select(CustomerInput).where(
+                        CustomerInput.org_id == principal.org_id,
+                        CustomerInput.workflow_execution_id == body.workflow_execution_id,
+                        CustomerInput.deleted_by_customer.is_(False),
+                    )
+                ).scalar_one_or_none()
+
+            wrapped_feedback = wrap_untrusted_data_block(
+                "user_error_report", body.transcript[:2000]
+            )
+            if original_ci is not None:
+                combined_task = (
+                    f"{original_ci.task_text}\n\n"
+                    f"User-reported AI error / feedback to address:\n{wrapped_feedback}"
+                )[:16_000]
+                rerun_sources = list(original_ci.sources or [])
+                rerun_files = list(original_ci.file_metadata or [])
+                rerun_storage_paths = list(original_ci.storage_paths or [])
+                rerun_protection = original_ci.protection_level or "standard"
+                rerun_injections = list(original_ci.injection_findings or [])
+            else:
+                combined_task = body.transcript[:16_000]
+                rerun_sources = []
+                rerun_files = []
+                rerun_storage_paths = []
+                rerun_protection = "standard"
+                rerun_injections = []
+
+            if scan.flagged:
+                rerun_injections.append(
+                    {
+                        "origin": "voice_error_report",
+                        "styles": list(scan.reason_codes),
+                        "reasons": [f.description for f in scan.findings],
+                    }
+                )
+
+            rerun_ci = CustomerInput(
+                org_id=principal.org_id,
+                created_by=principal.user.user_id,
+                run_kind="customer",
+                task_text=combined_task,
+                protection_level=rerun_protection,
+                sources=rerun_sources,
+                file_metadata=rerun_files,
+                storage_paths=rerun_storage_paths,
+                injection_findings=rerun_injections,
+                deleted_by_customer=False,
+            )
+            db.add(rerun_ci)
+            db.flush()
+
+            tier1: Tier1Verifier = request.app.state.tier1_verifier
+            tier2: Tier2Verifier = request.app.state.tier2_verifier
+            broker: ExecutionBroker = request.app.state.execution_broker
+            run_mode = (
+                RuntimeMode(original_exec.mode)
+                if original_exec is not None and original_exec.mode in {"MOCK", "LIVE"}
+                else settings.app_mode
+            )
+            if gateway is None:
+                raise LLMGatewayError("LLM gateway unavailable.")
+
+            summary = execute_customer_run(
+                db=db,
+                org_id=principal.org_id,
+                user_id=principal.user.user_id,
+                actor_role=principal.role.value,
+                customer_input=rerun_ci,
+                settings=settings,
+                mode=run_mode,
+                seed=(original_exec.seed + 1) if original_exec is not None else 42,
+                token_budget=quota.tokens_per_run,
+                time_limit_seconds=max(settings.default_max_time_seconds, 120),
+                tier1_verifier=tier1,
+                tier2_verifier=tier2,
+                gateway=gateway,
+                broker=broker,
+                run_kind="customer",
+            )
+            rerun_execution_id = summary.execution_id
+            rerun_status = "completed"
+            persisted_report = db.get(VoiceReport, report.id)
+            if persisted_report is not None:
+                persisted_report.status = "rerun_completed"
+            append_audit_log(
+                db,
+                org_id=principal.org_id,
+                actor_id=principal.user.user_id,
+                actor_role=principal.role.value,
+                event_type=AuditEventType.CONFIG_CHANGED,
+                resource_type="voice_report",
+                resource_id=report.id,
+                payload={
+                    "action": "voice_error_report_rerun_completed",
+                    "rerun_execution_id": rerun_execution_id,
+                    "source_execution_id": body.workflow_execution_id,
+                },
+                commit=True,
+            )
+            db.refresh(report)
+        except QuotaExceededError as exc:
+            db.rollback()
+            rerun_status = "failed"
+            rerun_error = str(exc)
+            persisted_report = db.get(VoiceReport, report.id)
+            if persisted_report is not None:
+                persisted_report.status = "rerun_failed"
+                db.commit()
+                db.refresh(report)
+        except LLMGatewayError as exc:
+            db.rollback()
+            rerun_status = "failed"
+            rerun_error = f"Model re-run failed ({type(exc).__name__}). Report was saved safely."
+            persisted_report = db.get(VoiceReport, report.id)
+            if persisted_report is not None:
+                persisted_report.status = "rerun_failed"
+                db.commit()
+                db.refresh(report)
+
     return VoiceReportResponse(
         id=report.id,
         org_id=report.org_id,
@@ -450,6 +599,9 @@ def submit_voice_error_report(
         input_method=report.input_method,
         edited_before_submit=report.edited_before_submit,
         status=report.status,
+        rerun_execution_id=rerun_execution_id,
+        rerun_status=rerun_status,
+        rerun_error=rerun_error,
         created_at=report.created_at,
     )
 
@@ -475,6 +627,32 @@ def list_voice_error_reports(
         .scalars()
         .all()
     )
+    report_ids = [r.id for r in rows]
+    rerun_map: dict[str, str] = {}
+    if report_ids:
+        logs = (
+            db.execute(
+                select(AuditLog)
+                .where(
+                    AuditLog.org_id == principal.org_id,
+                    AuditLog.resource_type == "voice_report",
+                    AuditLog.resource_id.in_(report_ids),
+                )
+                .order_by(AuditLog.created_at.desc())
+            )
+            .scalars()
+            .all()
+        )
+        for lg in logs:
+            rid = lg.resource_id
+            payload = lg.payload or {}
+            if (
+                rid not in rerun_map
+                and payload.get("action") == "voice_error_report_rerun_completed"
+                and payload.get("rerun_execution_id")
+            ):
+                rerun_map[rid] = str(payload["rerun_execution_id"])
+
     return [
         VoiceReportResponse(
             id=r.id,
@@ -487,6 +665,12 @@ def list_voice_error_reports(
             input_method=r.input_method,
             edited_before_submit=r.edited_before_submit,
             status=r.status,
+            rerun_execution_id=rerun_map.get(r.id),
+            rerun_status=(
+                "completed"
+                if r.status == "rerun_completed"
+                else ("failed" if r.status == "rerun_failed" else "skipped")
+            ),
             created_at=r.created_at,
         )
         for r in rows

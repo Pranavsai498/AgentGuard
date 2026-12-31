@@ -885,6 +885,23 @@ export function MyWorkspacePage({
             orgId={auth.selectedOrg.org_id}
             executionId={latestRun?.execution_id ?? null}
             showHistory={false}
+            onRerunComplete={async (newExecId) => {
+              if (!auth.accessToken || !auth.selectedOrg) return;
+              try {
+                const updated = await getCustomerRunDetail(
+                  auth.accessToken,
+                  auth.selectedOrg.org_id,
+                  newExecId,
+                );
+                setLatestRun(updated);
+                setReviewRevision((prev) => prev + 1);
+                window.setTimeout(() => {
+                  answerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                }, 120);
+              } catch {
+                navigate(`/my-runs/${newExecId}`);
+              }
+            }}
           />
         ) : null}
       </div>

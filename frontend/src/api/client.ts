@@ -666,6 +666,7 @@ export async function submitVoiceErrorReport(
     input_method: "voice" | "text";
     edited_before_submit: boolean;
     confirmed_by_user: boolean;
+    rerun_model?: boolean;
   },
 ): Promise<VoiceReportResponse> {
   return requestJson<VoiceReportResponse>(

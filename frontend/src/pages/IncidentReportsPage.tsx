@@ -1,5 +1,6 @@
 import { CheckCircle2, ShieldAlert, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { ApiClientError, listCustomerIncidents } from "../api/client";
 import { SpeakButton } from "../components/SpeakButton";
@@ -9,8 +10,10 @@ import { useAuth } from "../contexts/AuthContext";
 import type { IncidentReportResponse } from "../types/api";
 
 export function IncidentReportsPage() {
+  const { t } = useTranslation();
   const auth = useAuth();
   const [incidents, setIncidents] = useState<IncidentReportResponse[]>([]);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,9 +65,36 @@ export function IncidentReportsPage() {
         </div>
       </div>
 
+      {incidents.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label htmlFor="incident-rerun-select" className="text-text-secondary">
+            {t("voice.linkRunLabel")}
+          </label>
+          <select
+            id="incident-rerun-select"
+            value={selectedIncidentId}
+            onChange={(e) => setSelectedIncidentId(e.target.value)}
+            className="ag-input rounded-lg px-3 py-1.5 text-xs"
+          >
+            <option value="">{t("voice.linkRunNone")}</option>
+            {incidents.map((inc) => (
+              <option key={inc.id} value={inc.id}>
+                {inc.execution_id.slice(0, 8)} · {inc.root_cause_agent} · {inc.root_cause_kind}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+
       <VoiceErrorReportPanel
         accessToken={auth.accessToken}
         orgId={auth.selectedOrg.org_id}
+        executionId={
+          incidents.find((i) => i.id === selectedIncidentId)?.execution_id ?? null
+        }
+        claimId={
+          incidents.find((i) => i.id === selectedIncidentId)?.root_cause_claim_id ?? null
+        }
         showHistory={true}
       />
 

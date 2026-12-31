@@ -233,7 +233,15 @@
     "originalTranscript": "Original transcript",
     "browserSupportNote": "Speech recognition availability and accuracy for English, తెలుగు, हिन्दी, and தமிழ் depend on your browser and device OS. Text input always works.",
     "openFromWorkspace": "Report an AI Error (Voice / Text)",
-    "hideFromWorkspace": "Hide error report form"
+    "hideFromWorkspace": "Hide error report form",
+    "rerunCheckbox": "Re-run the AI model immediately using this feedback",
+    "submitAndRerun": "Submit & Re-run Model",
+    "rerunning": "Submitting & re-running model…",
+    "rerunCompleted": "Report saved and model re-ran successfully.",
+    "rerunFailed": "Report saved, but the model re-run failed: {{reason}}",
+    "openRerun": "Open New Re-Run",
+    "linkRunLabel": "Link to a run (optional — reuses its original sources on re-run)",
+    "linkRunNone": "No linked run (run feedback alone)"
   },
   "runDetail": {
     "backToPastRuns": "Back to Past Runs",

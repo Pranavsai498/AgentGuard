@@ -1,6 +1,7 @@
-import { CheckCircle2, Mic, MicOff, Send, Type } from "lucide-react";
+import { CheckCircle2, ExternalLink, Mic, MicOff, RotateCw, Send, Type } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router-dom";
 import {
   ApiClientError,
   listVoiceErrorReports,
@@ -23,6 +24,7 @@ interface VoiceErrorReportPanelProps {
   executionId?: string | null;
   claimId?: string | null;
   showHistory?: boolean;
+  onRerunComplete?: (executionId: string) => void;
 }
 
 export function VoiceErrorReportPanel({
@@ -31,6 +33,7 @@ export function VoiceErrorReportPanel({
   executionId = null,
   claimId = null,
   showHistory = true,
+  onRerunComplete,
 }: VoiceErrorReportPanelProps) {
   const { t, i18n } = useTranslation();
   const uiLang = normalizeLanguageCode(i18n.resolvedLanguage ?? i18n.language);
@@ -42,11 +45,14 @@ export function VoiceErrorReportPanel({
   const [capturedByVoice, setCapturedByVoice] = useState(false);
   const [editedAfterVoice, setEditedAfterVoice] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [rerunModel, setRerunModel] = useState(true);
   const [recording, setRecording] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [lastRerunId, setLastRerunId] = useState<string | null>(null);
+  const [rerunWarning, setRerunWarning] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reports, setReports] = useState<VoiceReportResponse[]>([]);
 
@@ -192,6 +198,8 @@ export function VoiceErrorReportPanel({
     setInterimText("");
     setSubmitError(null);
     setSuccessMsg(null);
+    setLastRerunId(null);
+    setRerunWarning(null);
     if (transcript.trim().length < 3) {
       setSubmitError(t("voice.tooShort"));
       return;
@@ -210,6 +218,7 @@ export function VoiceErrorReportPanel({
         input_method: inputMethod,
         edited_before_submit: editedAfterVoice,
         confirmed_by_user: true,
+        rerun_model: rerunModel,
       });
       setReports((prev) => [created, ...prev]);
       setTranscript("");
@@ -219,7 +228,17 @@ export function VoiceErrorReportPanel({
       setCapturedByVoice(false);
       setEditedAfterVoice(false);
       setInputMethod("text");
-      setSuccessMsg(t("voice.submitted"));
+      if (created.rerun_execution_id) {
+        setLastRerunId(created.rerun_execution_id);
+        setSuccessMsg(t("voice.rerunCompleted"));
+        onRerunComplete?.(created.rerun_execution_id);
+      } else if (created.rerun_status === "failed") {
+        setRerunWarning(
+          t("voice.rerunFailed", { reason: created.rerun_error ?? "Unknown error" }),
+        );
+      } else {
+        setSuccessMsg(t("voice.submitted"));
+      }
     } catch (err: unknown) {
       setSubmitError(err instanceof ApiClientError ? err.message : t("voice.submitError"));
     } finally {
@@ -358,16 +377,51 @@ export function VoiceErrorReportPanel({
           <span>{t("voice.confirmCheckbox")}</span>
         </label>
 
+        <label className="flex items-start gap-2 text-xs text-ivory">
+          <input
+            type="checkbox"
+            checked={rerunModel}
+            onChange={(e) => setRerunModel(e.target.checked)}
+            className="mt-0.5 accent-gold"
+          />
+          <span className="inline-flex items-center gap-1.5">
+            <RotateCw className="h-3.5 w-3.5 text-gold" aria-hidden="true" />
+            {t("voice.rerunCheckbox")}
+          </span>
+        </label>
+
         {submitError ? (
           <p role="alert" className="text-xs text-error">
             {submitError}
           </p>
         ) : null}
-        {successMsg ? (
-          <p role="status" className="flex items-center gap-1.5 text-xs text-success">
-            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{successMsg}</span>
+        {rerunWarning ? (
+          <p
+            role="alert"
+            className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-xs text-ivory"
+          >
+            {rerunWarning}
           </p>
+        ) : null}
+        {successMsg ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-ivory"
+          >
+            <span className="flex items-center gap-1.5 text-success">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{successMsg}</span>
+            </span>
+            {lastRerunId ? (
+              <Link
+                to={`/my-runs/${lastRerunId}`}
+                className="inline-flex items-center gap-1 font-semibold text-gold-soft hover:underline"
+              >
+                {t("voice.openRerun")}
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </Link>
+            ) : null}
+          </div>
         ) : null}
 
         <button
@@ -375,8 +429,23 @@ export function VoiceErrorReportPanel({
           disabled={submitting || !confirmed || transcript.trim().length < 3}
           className="ag-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs disabled:opacity-50"
         >
-          <Send className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{submitting ? t("voice.submitting") : t("voice.submit")}</span>
+          {rerunModel ? (
+            <RotateCw
+              className={`h-3.5 w-3.5 ${submitting ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+          ) : (
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
+          )}
+          <span>
+            {submitting
+              ? rerunModel
+                ? t("voice.rerunning")
+                : t("voice.submitting")
+              : rerunModel
+                ? t("voice.submitAndRerun")
+                : t("voice.submit")}
+          </span>
         </button>
       </form>
 
@@ -415,7 +484,18 @@ export function VoiceErrorReportPanel({
                         </span>
                       ) : null}
                     </div>
-                    <SpeakButton text={r.original_transcript} language={r.detected_language} />
+                    <div className="flex items-center gap-2">
+                      {r.rerun_execution_id ? (
+                        <Link
+                          to={`/my-runs/${r.rerun_execution_id}`}
+                          className="inline-flex items-center gap-1 rounded border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-medium text-gold-soft hover:bg-gold/20"
+                        >
+                          {t("voice.openRerun")}
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </Link>
+                      ) : null}
+                      <SpeakButton text={r.original_transcript} language={r.detected_language} />
+                    </div>
                   </div>
                   <div>
                     <div className="text-[10px] font-semibold tracking-wider text-text-muted uppercase">
