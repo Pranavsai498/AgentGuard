@@ -8,6 +8,7 @@ from app.models.entities import (
     ClaimDependency,
     EvidenceRecord,
     InjectedFault,
+    LocalizedExplanation,
     Organization,
     OrganizationMember,
     RecoveryOperation,
@@ -15,6 +16,7 @@ from app.models.entities import (
     TelemetryMetric,
     UserProfile,
     VerificationResultRecord,
+    VoiceReport,
     Workflow,
     WorkflowExecution,
 )
@@ -27,6 +29,7 @@ __all__ = [
     "ClaimDependency",
     "EvidenceRecord",
     "InjectedFault",
+    "LocalizedExplanation",
     "Organization",
     "OrganizationMember",
     "RecoveryOperation",
@@ -34,6 +37,7 @@ __all__ = [
     "TelemetryMetric",
     "UserProfile",
     "VerificationResultRecord",
+    "VoiceReport",
     "Workflow",
     "WorkflowExecution",
 ]

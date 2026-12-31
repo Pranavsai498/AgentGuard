@@ -266,6 +266,9 @@ class Claim(Base, TimestampMixin):
     )
     origin_agent: Mapped[str] = mapped_column(String(64), nullable=False)
     statement: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_language: Mapped[str] = mapped_column(
+        String(8), default="en", server_default="en", nullable=False
+    )
     claim_type: Mapped[str] = mapped_column(String(24), default="factual", nullable=False)
     numeric_values: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
     entities: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
@@ -552,6 +555,9 @@ class StoredSource(Base, TimestampMixin):
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     raw_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     extracted_text: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_language: Mapped[str] = mapped_column(
+        String(8), default="en", server_default="en", nullable=False
+    )
     injection_flagged: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     injection_styles: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
     injection_reasons: Mapped[list[Any]] = mapped_column(JSONType, default=list, nullable=False)
@@ -559,6 +565,76 @@ class StoredSource(Base, TimestampMixin):
         String(64), default="local_hash_only", nullable=False
     )
     storage_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+
+
+class LocalizedExplanation(Base, TimestampMixin):
+    """Cached localized simple/technical explanation bound to an unchanged claim ID."""
+
+    __tablename__ = "localized_explanations"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id",
+            "claim_id",
+            "target_language",
+            "explanation_mode",
+            "explanation_version",
+            name="uq_loc_expl_claim_lang_mode_ver",
+        ),
+        CheckConstraint("target_language IN ('en','te','hi','ta')", name="lang_valid"),
+        CheckConstraint("explanation_mode IN ('simple','technical')", name="mode_valid"),
+        Index("ix_loc_expl_org_claim", "org_id", "claim_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    claim_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("claims.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    target_language: Mapped[str] = mapped_column(String(8), nullable=False)
+    explanation_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    explanation_text: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation_version: Mapped[str] = mapped_column(String(16), default="v1", nullable=False)
+    translation_uncertain: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ai_translated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    model_used: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class VoiceReport(Base, TimestampMixin):
+    """User-reviewed multilingual voice error report retaining the original transcript."""
+
+    __tablename__ = "voice_reports"
+    __table_args__ = (
+        CheckConstraint("detected_language IN ('en','te','hi','ta')", name="lang_valid"),
+        Index("ix_voice_reports_org_created", "org_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=new_id)
+    org_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("organizations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    created_by: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("user_profiles.id", ondelete="SET NULL"), nullable=True
+    )
+    workflow_execution_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("workflow_executions.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    claim_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("claims.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    original_transcript: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_language: Mapped[str] = mapped_column(String(8), default="en", nullable=False)
+    translated_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    input_method: Mapped[str] = mapped_column(String(16), default="voice", nullable=False)
+    edited_before_submit: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="submitted", nullable=False)
 
 
 class RunPlan(Base, TimestampMixin):

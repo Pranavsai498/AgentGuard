@@ -48,6 +48,7 @@ from app.security.safe_math import extract_pure_arithmetic_task, format_numeric_
 from app.services.audit import append_audit_log
 from app.services.execution_events import ExecutionBroker
 from app.services.fix_ladder import run_fix_ladder
+from app.services.language_detection import detect_language
 from app.services.llm_gateway import LiteLLMGateway, RunBudgetTracker
 from app.services.mistake_detector import (
     MistakeFinding,
@@ -1128,6 +1129,7 @@ def _execute_customer_run_inner(
                 agent_execution_id=agent_exec.id,
                 origin_agent=step.agent_role,
                 statement=ex_claim.statement,
+                detected_language=detect_language(ex_claim.statement).primary_language,
                 claim_type=ex_claim.claim_type.value,
                 numeric_values=list(ex_claim.numeric_values),
                 entities=list(ex_claim.entities),

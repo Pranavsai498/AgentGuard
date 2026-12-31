@@ -53,6 +53,7 @@ from app.services.audit import append_audit_log
 from app.services.customer_runner import execute_customer_run
 from app.services.customer_telemetry import compute_customer_telemetry
 from app.services.execution_events import ExecutionBroker
+from app.services.language_detection import detect_language
 from app.services.llm_gateway import LiteLLMGateway, LLMGatewayError
 from app.services.quotas import (
     UNLIMITED_RUNS_THRESHOLD,
@@ -99,6 +100,9 @@ class UrlFetchResponse(BaseModel):
     injection_flagged: bool
     injection_styles: list[str] = Field(default_factory=list, max_length=64)
     injection_reasons: list[str] = Field(default_factory=list, max_length=64)
+    detected_language: str = Field(default="en", max_length=8)
+    detected_languages: list[str] = Field(default_factory=list, max_length=8)
+    is_mixed_language: bool = False
 
 
 class UploadedFileResponse(BaseModel):
@@ -115,6 +119,9 @@ class UploadedFileResponse(BaseModel):
     injection_flagged: bool
     injection_styles: list[str] = Field(default_factory=list, max_length=64)
     injection_reasons: list[str] = Field(default_factory=list, max_length=64)
+    detected_language: str = Field(default="en", max_length=8)
+    detected_languages: list[str] = Field(default_factory=list, max_length=8)
+    is_mixed_language: bool = False
     storage_backend: str = Field(max_length=64)
     storage_path: str | None = Field(default=None, max_length=512)
 
@@ -315,6 +322,7 @@ def upload_customer_file(
         page_count=result.page_count,
         raw_sha256=result.raw_sha256,
         extracted_text=result.extracted_text,
+        detected_language=result.detected_language,
         injection_flagged=result.injection_flagged,
         injection_styles=list(result.injection_styles),
         injection_reasons=list(result.injection_reasons),
@@ -355,6 +363,9 @@ def upload_customer_file(
         injection_flagged=result.injection_flagged,
         injection_styles=result.injection_styles,
         injection_reasons=result.injection_reasons,
+        detected_language=result.detected_language,
+        detected_languages=list(result.detected_languages),
+        is_mixed_language=result.is_mixed_language,
         storage_backend=result.storage_backend,
         storage_path=result.storage_path,
     )
@@ -395,6 +406,7 @@ def fetch_customer_url_source(
         db.commit()
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
+    url_lang = detect_language(fetched.extracted_text)
     stored_url = StoredSource(
         org_id=principal.org_id,
         created_by=principal.user.user_id,
@@ -406,6 +418,7 @@ def fetch_customer_url_source(
         page_count=None,
         raw_sha256=fetched.raw_sha256,
         extracted_text=fetched.extracted_text,
+        detected_language=url_lang.primary_language,
         injection_flagged=fetched.injection_flagged,
         injection_styles=list(fetched.injection_styles),
         injection_reasons=list(fetched.injection_reasons),
@@ -443,6 +456,9 @@ def fetch_customer_url_source(
         injection_flagged=fetched.injection_flagged,
         injection_styles=fetched.injection_styles,
         injection_reasons=fetched.injection_reasons,
+        detected_language=url_lang.primary_language,
+        detected_languages=list(url_lang.detected_languages),
+        is_mixed_language=url_lang.is_mixed,
     )
 
 
@@ -1011,6 +1027,7 @@ def _build_run_detail(db: Session, org_id: str, execution_id: str) -> CustomerRu
                 "id": cl.id,
                 "origin_agent": cl.origin_agent,
                 "statement": cl.statement,
+                "detected_language": cl.detected_language,
                 "original_statement": (
                     str(original_claims_map[cl.id]) if cl.id in original_claims_map else None
                 ),

@@ -9,12 +9,13 @@ import logging
 import re
 import unicodedata
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import uuid4
 
 from app.core.config import Settings
 from app.security.injection_scanner import scan_untrusted_text
+from app.services.language_detection import detect_language
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,9 @@ class IngestedFileResult:
     injection_reasons: list[str]
     storage_backend: str
     storage_path: str | None
+    detected_language: str = "en"
+    detected_languages: list[str] = field(default_factory=list)
+    is_mixed_language: bool = False
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -314,6 +318,7 @@ def validate_and_ingest_file(
             "Please split it."
         )
     scan = scan_untrusted_text(normalized_full)
+    lang_info = detect_language(normalized_full)
     normalized = normalized_full
     file_id = str(uuid4())
     storage_backend, storage_path = _upload_to_private_supabase_bucket(
@@ -337,4 +342,7 @@ def validate_and_ingest_file(
         injection_reasons=[f.description for f in scan.findings],
         storage_backend=storage_backend,
         storage_path=storage_path,
+        detected_language=lang_info.primary_language,
+        detected_languages=list(lang_info.detected_languages),
+        is_mixed_language=lang_info.is_mixed,
     )
