@@ -366,6 +366,7 @@ export function MyWorkspacePage({
       invalidatePrefix(`${orgId}:overview`);
       invalidatePrefix(`${orgId}:showcase`);
       setLatestRun(run);
+      setShowVoiceReport(false);
       setReviewRevision(0);
       setReviewError(null);
       window.setTimeout(() => {
@@ -867,44 +868,46 @@ export function MyWorkspacePage({
         </section>
       ) : null}
 
-      <div className="space-y-3">
-        <button
-          type="button"
-          aria-expanded={showVoiceReport}
-          onClick={() => setShowVoiceReport((prev) => !prev)}
-          className="ag-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs"
-        >
-          <Mic className="h-4 w-4 text-gold" aria-hidden="true" />
-          <span>
-            {showVoiceReport ? t("voice.hideFromWorkspace") : t("voice.openFromWorkspace")}
-          </span>
-        </button>
-        {showVoiceReport ? (
-          <VoiceErrorReportPanel
-            accessToken={auth.accessToken}
-            orgId={auth.selectedOrg.org_id}
-            executionId={latestRun?.execution_id ?? null}
-            showHistory={false}
-            onRerunComplete={async (newExecId) => {
-              if (!auth.accessToken || !auth.selectedOrg) return;
-              try {
-                const updated = await getCustomerRunDetail(
-                  auth.accessToken,
-                  auth.selectedOrg.org_id,
-                  newExecId,
-                );
-                setLatestRun(updated);
-                setReviewRevision((prev) => prev + 1);
-                window.setTimeout(() => {
-                  answerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                }, 120);
-              } catch {
-                navigate(`/my-runs/${newExecId}`);
-              }
-            }}
-          />
-        ) : null}
-      </div>
+      {latestRun ? (
+        <div className="space-y-3">
+          <button
+            type="button"
+            aria-expanded={showVoiceReport}
+            onClick={() => setShowVoiceReport((prev) => !prev)}
+            className="ag-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs"
+          >
+            <Mic className="h-4 w-4 text-gold" aria-hidden="true" />
+            <span>
+              {showVoiceReport ? t("voice.hideFromWorkspace") : t("voice.openFromWorkspace")}
+            </span>
+          </button>
+          {showVoiceReport ? (
+            <VoiceErrorReportPanel
+              accessToken={auth.accessToken}
+              orgId={auth.selectedOrg.org_id}
+              executionId={latestRun.execution_id}
+              showHistory={false}
+              onRerunComplete={async (newExecId) => {
+                if (!auth.accessToken || !auth.selectedOrg) return;
+                try {
+                  const updated = await getCustomerRunDetail(
+                    auth.accessToken,
+                    auth.selectedOrg.org_id,
+                    newExecId,
+                  );
+                  setLatestRun(updated);
+                  setReviewRevision((prev) => prev + 1);
+                  window.setTimeout(() => {
+                    answerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                  }, 120);
+                } catch {
+                  navigate(`/my-runs/${newExecId}`);
+                }
+              }}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
